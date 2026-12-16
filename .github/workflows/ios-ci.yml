@@ -15,7 +15,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.6', '16.3']
+        include:
+          - ios: '17.6'
+            workspace: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
+            source: ${{ github.sha }}
+          - ios: '16.3'
+            workspace: 913a8254202369d6c54e48f24801d79a7ecfc0dc
+            source: 813f07cb18bf0d31c2dbd720b68703e454d9691e
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -23,7 +29,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: LoopKit/LoopWorkspace
-          ref: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
+          ref: ${{ matrix.workspace }}
           path: workspace
           persist-credentials: false
       - name: Check out workspace dependencies
@@ -34,16 +40,25 @@ jobs:
       - name: Check out Loop source
         uses: actions/checkout@v5
         with:
+          ref: ${{ matrix.source }}
           path: workspace/Loop
           persist-credentials: false
+      - name: Check out compatibility scripts
+        uses: actions/checkout@v5
+        with:
+          path: tooling
+          sparse-checkout: Scripts
+          persist-credentials: false
+      - name: Record build source
+        run: echo "iOS ${{ matrix.ios }} ¡¤ Loop ${{ matrix.source }} ¡¤ Workspace ${{ matrix.workspace }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Apply iOS 16 compatibility patches
         if: matrix.ios == '16.3'
         working-directory: workspace
         run: |
-          git -C Loop apply "$PWD/Loop/Scripts/Patches/widget-ios16.patch"
-          git -C MedtrumKit apply "$PWD/Loop/Scripts/Patches/medtrumkit-ios16.patch"
-          git -C LoopSupport apply "$PWD/Loop/Scripts/Patches/loopsupport-ios16.patch"
-          git -C OmnipodKit apply "$PWD/Loop/Scripts/Patches/omnipodkit-ios16.patch"
+          git -C Loop apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/widget-ios16.patch"
+          git -C MedtrumKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/medtrumkit-ios16.patch"
+          git -C LoopSupport apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/loopsupport-ios16.patch"
+          git -C OmnipodKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/omnipodkit-ios16.patch"
       - name: Build for iPhone
         working-directory: workspace
         run: |
@@ -62,7 +77,7 @@ jobs:
             build
       - name: Verify iOS ${{ matrix.ios }} deployment targets
         run: |
-          python3 workspace/Loop/Scripts/check-ios-deployment.py \
+          python3 tooling/Scripts/check-ios-deployment.py \
             "$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app" ${{ matrix.ios }}
       - name: Package unsigned IPA
         run: |

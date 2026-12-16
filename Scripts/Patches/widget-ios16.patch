@@ -1,17 +1,31 @@
 diff --git a/Loop Widget Extension/Components/BasalView.swift b/Loop Widget Extension/Components/BasalView.swift
-index 224fbc7c..7fa98f14 100644
+index b64bc9f3..ff0b021c 100644
 --- a/Loop Widget Extension/Components/BasalView.swift	
 +++ b/Loop Widget Extension/Components/BasalView.swift	
-@@ -20,7 +20,8 @@ struct BasalView: View {
+@@ -21,7 +21,8 @@ struct BasalView: View {
              BasalRateView(percent: percent)
                  .overlay(
                      BasalRateView(percent: percent)
--                        .stroke(isStale ? Color.staleGray : Color.insulin, lineWidth: 2)
+-                        .stroke(isOld ? Color(UIColor.systemGray3) : Color("insulin"), lineWidth: 2)
 +                        .stroke(style: StrokeStyle(lineWidth: 2))
-+                        .fill(isStale ? Color.staleGray : Color.insulin)
++                        .fill(isOld ? Color(UIColor.systemGray3) : Color("insulin"))
                  )
-                 .foregroundColor((isStale ? Color.staleGray : Color.insulin).opacity(0.5))
+                 .foregroundColor((isOld ? Color(UIColor.systemGray3) : Color("insulin")).opacity(0.5))
                  .frame(width: 44, height: 22)
+diff --git a/Loop Widget Extension/Components/LoopCircleView.swift b/Loop Widget Extension/Components/LoopCircleView.swift
+index b45bd479..43aba991 100644
+--- a/Loop Widget Extension/Components/LoopCircleView.swift	
++++ b/Loop Widget Extension/Components/LoopCircleView.swift	
+@@ -22,7 +22,8 @@ struct LoopCircleView: View {
+         
+         Circle()
+             .trim(from: closeLoop ? 0 : 0.2, to: 1)
+-            .stroke(entry.contextIsStale ? Color(UIColor.systemGray3) : loopColor, lineWidth: 8)
++            .stroke(style: StrokeStyle(lineWidth: 8))
++            .fill(entry.contextIsStale ? Color(UIColor.systemGray3) : loopColor)
+             .rotationEffect(Angle(degrees: -126))
+             .frame(width: 36, height: 36)
+     }
 diff --git a/Loop Widget Extension/Live Activity/BasalViewActivity.swift b/Loop Widget Extension/Live Activity/BasalViewActivity.swift
 index 4342100f..fcbde695 100644
 --- a/Loop Widget Extension/Live Activity/BasalViewActivity.swift	
@@ -27,16 +41,29 @@ index 4342100f..fcbde695 100644
                  .foregroundColor(Color("insulin").opacity(0.5))
                  .frame(width: 44, height: 22)
 diff --git a/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift b/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift
-index 71d7f805..457f77de 100644
+index b288c714..0bfd1c71 100644
 --- a/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift	
 +++ b/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift	
-@@ -356,7 +356,8 @@ struct GlucoseLiveActivityConfiguration: Widget {
+@@ -362,7 +362,8 @@ struct GlucoseLiveActivityConfiguration: Widget {
      ) -> some View {
          Circle()
              .trim(from: context.state.isCloseLoop ? 0 : 0.2, to: 1)
--            .stroke(getLoopColor(context.state.isCloseLoop ? context.state.lastCompleted : context.state.date), lineWidth: size/4.5)
-+            .stroke(style: StrokeStyle(lineWidth: size/4.5))
-+            .fill(getLoopColor(context.state.isCloseLoop ? context.state.lastCompleted : context.state.date))
+-            .stroke(getLoopColor(context.state.lastCompleted), lineWidth: size/4.5)
++            .stroke(style: StrokeStyle(lineWidth: size / 4.5))
++            .fill(getLoopColor(context.state.lastCompleted))
              .rotationEffect(Angle(degrees: -126))
              .frame(width: size, height: size)
      }
+diff --git a/Loop.xcconfig b/Loop.xcconfig
+index c40d01ac..42af636d 100644
+--- a/Loop.xcconfig
++++ b/Loop.xcconfig
+@@ -43,7 +43,7 @@ LOOP_PROVISIONING_PROFILE_SPECIFIER_WATCHAPP_RELEASE =
+ LOOP_PROVISIONING_PROFILE_SPECIFIER_WATCHAPP_EXTENSION_RELEASE =
+ 
+ // Min iOS Version [DEFAULT]					
+-IPHONEOS_DEPLOYMENT_TARGET = 17.6
++IPHONEOS_DEPLOYMENT_TARGET = 16.3
+ 
+ // Base string for opening app via URL [DEFAULT]
+ URL_SCHEME_NAME = $(MAIN_APP_DISPLAY_NAME)
