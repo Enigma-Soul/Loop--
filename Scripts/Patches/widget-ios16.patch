@@ -1,0 +1,42 @@
+diff --git a/Loop Widget Extension/Components/BasalView.swift b/Loop Widget Extension/Components/BasalView.swift
+index 224fbc7c..7fa98f14 100644
+--- a/Loop Widget Extension/Components/BasalView.swift	
++++ b/Loop Widget Extension/Components/BasalView.swift	
+@@ -20,7 +20,8 @@ struct BasalView: View {
+             BasalRateView(percent: percent)
+                 .overlay(
+                     BasalRateView(percent: percent)
+-                        .stroke(isStale ? Color.staleGray : Color.insulin, lineWidth: 2)
++                        .stroke(style: StrokeStyle(lineWidth: 2))
++                        .fill(isStale ? Color.staleGray : Color.insulin)
+                 )
+                 .foregroundColor((isStale ? Color.staleGray : Color.insulin).opacity(0.5))
+                 .frame(width: 44, height: 22)
+diff --git a/Loop Widget Extension/Live Activity/BasalViewActivity.swift b/Loop Widget Extension/Live Activity/BasalViewActivity.swift
+index 4342100f..fcbde695 100644
+--- a/Loop Widget Extension/Live Activity/BasalViewActivity.swift	
++++ b/Loop Widget Extension/Live Activity/BasalViewActivity.swift	
+@@ -17,7 +17,8 @@ struct BasalViewActivity: View {
+             BasalRateView(percent: percent)
+                 .overlay(
+                     BasalRateView(percent: percent)
+-                        .stroke(Color("insulin"), lineWidth: 2)
++                        .stroke(style: StrokeStyle(lineWidth: 2))
++                        .fill(Color("insulin"))
+                 )
+                 .foregroundColor(Color("insulin").opacity(0.5))
+                 .frame(width: 44, height: 22)
+diff --git a/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift b/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift
+index 71d7f805..457f77de 100644
+--- a/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift	
++++ b/Loop Widget Extension/Live Activity/GlucoseLiveActivityConfiguration.swift	
+@@ -356,7 +356,8 @@ struct GlucoseLiveActivityConfiguration: Widget {
+     ) -> some View {
+         Circle()
+             .trim(from: context.state.isCloseLoop ? 0 : 0.2, to: 1)
+-            .stroke(getLoopColor(context.state.isCloseLoop ? context.state.lastCompleted : context.state.date), lineWidth: size/4.5)
++            .stroke(style: StrokeStyle(lineWidth: size/4.5))
++            .fill(getLoopColor(context.state.isCloseLoop ? context.state.lastCompleted : context.state.date))
+             .rotationEffect(Angle(degrees: -126))
+             .frame(width: size, height: size)
+     }
