@@ -52,7 +52,7 @@ jobs:
           sparse-checkout: Scripts
           persist-credentials: false
       - name: Record build source
-        run: echo "iOS ${{ matrix.ios }} �� Loop ${{ matrix.source }} �� Workspace ${{ matrix.workspace }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "iOS ${{ matrix.ios }} / Loop ${{ matrix.source }} / Workspace ${{ matrix.workspace }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Apply iOS 16 compatibility patches
         if: matrix.ios == '16.3'
         working-directory: workspace
