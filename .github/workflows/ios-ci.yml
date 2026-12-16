@@ -24,8 +24,8 @@ jobs:
           - ios: '16.3'
             workspace: 913a8254202369d6c54e48f24801d79a7ecfc0dc
             source: 813f07cb18bf0d31c2dbd720b68703e454d9691e
-    runs-on: macos-26
-    timeout-minutes: 30
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - name: Check out build workspace
         uses: actions/checkout@v5
