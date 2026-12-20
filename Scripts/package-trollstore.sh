@@ -1,0 +1,50 @@
+#!/bin/bash
+set -euo pipefail
+
+stage=$(mktemp -d "$RUNNER_TEMP/trollstore.XXXXXX")
+app="$stage/Payload/Loop.app"
+ipa="$RUNNER_TEMP/Loop-iOS-16.3-TrollStore-test.ipa"
+ditto "$RUNNER_TEMP/ipa/Payload" "$stage/Payload"
+bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+group="group.${bundle}Group"
+
+# 先签嵌套组件，避免修改子组件后外层签名失效。
+while IFS= read -r -d '' item; do
+    codesign --force --sign - --timestamp=none "$item"
+done < <(find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0)
+
+sign_target() {
+    local target="$1" source="$2"
+    sed 's/$(APP_GROUP_IDENTIFIER)/'"$group"'/g' "workspace/Loop/$source" > "$stage/expected.plist"
+    codesign --force --sign - --timestamp=none --entitlements "$stage/expected.plist" "$target"
+    codesign -d --entitlements - "$target" > "$stage/actual.plist"
+    python3 - "$stage/expected.plist" "$stage/actual.plist" "$group" "$source" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+expected, actual, group, source = sys.argv[1:]
+values = plistlib.loads(Path(actual).read_bytes())
+if values != plistlib.loads(Path(expected).read_bytes()):
+    sys.exit(f"权限不匹配 {source}")
+if source.startswith("Loop") and values.get("com.apple.security.application-groups") != [group]:
+    sys.exit(f"共享组不匹配 {source}")
+if source == "Loop/Loop.entitlements" and values.get("com.apple.developer.siri") is not True:
+    sys.exit("缺少 Siri 权限声明")
+print(source, values)
+PY
+}
+
+watch="$app/Watch/WatchApp.app"
+sign_target "$watch/PlugIns/WatchApp Extension.appex" "WatchApp Extension/WatchApp Extension.entitlements"
+codesign --force --sign - --timestamp=none "$watch"
+for name in "Loop Intent Extension" "Loop Status Extension"; do
+    sign_target "$app/PlugIns/$name.appex" "$name/$name.entitlements"
+done
+sign_target "$app/PlugIns/Loop Widget Extension.appex" "Loop Widget Extension/Bootstrap/LoopWidgetExtension.entitlements"
+sign_target "$app" "Loop/Loop.entitlements"
+codesign --verify --deep "$app"
+python3 tooling/Scripts/check-ios-deployment.py "$app" 16.3
+dwarfdump --uuid "$app/Loop" >> "$GITHUB_STEP_SUMMARY"
+ditto -c -k --norsrc --keepParent "$stage/Payload" "$ipa"
+unzip -tq "$ipa"

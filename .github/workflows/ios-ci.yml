@@ -96,3 +96,12 @@ jobs:
           name: loop-ios-${{ matrix.ios }}-unsigned
           path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-unsigned.ipa
           if-no-files-found: error
+      - name: Package and verify TrollStore test IPA
+        if: matrix.ios == '16.3'
+        run: bash tooling/Scripts/package-trollstore.sh
+      - uses: actions/upload-artifact@v6
+        if: matrix.ios == '16.3'
+        with:
+          name: loop-ios-16.3-trollstore-test
+          path: ${{ runner.temp }}/Loop-iOS-16.3-TrollStore-test.ipa
+          if-no-files-found: error
