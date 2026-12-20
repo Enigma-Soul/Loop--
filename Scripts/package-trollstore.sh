@@ -17,7 +17,7 @@ sign_target() {
     local target="$1" source="$2"
     sed 's/$(APP_GROUP_IDENTIFIER)/'"$group"'/g' "workspace/Loop/$source" > "$stage/expected.plist"
     codesign --force --sign - --timestamp=none --entitlements "$stage/expected.plist" "$target"
-    codesign -d --entitlements - "$target" > "$stage/actual.plist"
+    codesign -d --entitlements - --xml "$target" > "$stage/actual.plist"
     python3 - "$stage/expected.plist" "$stage/actual.plist" "$group" "$source" <<'PY'
 import plistlib
 import sys
