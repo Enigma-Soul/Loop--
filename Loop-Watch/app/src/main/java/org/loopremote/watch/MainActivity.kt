@@ -22,6 +22,9 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
+    private val reports = Executors.newSingleThreadExecutor()
+    private val heartbeat = Runnable { reportLink() }
+    @Volatile private var reportVersion = 0
     private val timer = Runnable { refresh() }
     private lateinit var store: ConnectionStore
     private lateinit var probes: ProbePoller
@@ -67,7 +70,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             text = "OrangeLink 未连接"
         }
-        bluetoothCheck = BluetoothCheck(this) { bluetoothStatus.text = it }
+        bluetoothCheck = BluetoothCheck(this) {
+            bluetoothStatus.text = it
+            reportLink()
+        }
         body.addView(bluetoothStatus)
         body.addView(Button(this).apply {
             text = "连接 OrangeLink"
@@ -84,14 +90,30 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        reportLink()
         refresh()
     }
 
     override fun onStop() {
         foreground = false
+        main.removeCallbacks(heartbeat)
         main.removeCallbacks(timer)
         bluetoothCheck.stop()
         super.onStop()
+    }
+
+    private fun reportLink() {
+        main.removeCallbacks(heartbeat)
+        val version = ++reportVersion
+        val target = connection ?: return
+        val state = if (bluetoothCheck.ready) "connected" else "disconnected"
+        reports.execute {
+            if (version == reportVersion) {
+                // 上报失败时服务端自动过期，不重放旧状态。
+                runCatching { target.request("/v1/sim/link/$state", "POST") }
+            }
+        }
+        if (foreground) main.postDelayed(heartbeat, 15_000)
     }
 
     private fun requestBluetoothCheck() {
@@ -131,6 +153,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         generation++
         network.shutdownNow()
+        reports.shutdown()
         super.onDestroy()
     }
 
@@ -195,6 +218,7 @@ class MainActivity : Activity() {
                 result.onSuccess {
                     connection = it
                     generation++
+                    reportLink()
                     statusView.text = "正在连接"
                     refresh()
                     dialog.dismiss()

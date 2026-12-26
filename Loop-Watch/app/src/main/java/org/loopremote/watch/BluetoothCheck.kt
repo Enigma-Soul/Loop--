@@ -24,6 +24,8 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
     private var gatt: BluetoothGatt? = null
     private var timeout: Runnable? = null
     private var generation = 0
+    var ready = false
+        private set
 
     // 与 iOS RileyLinkBLEKit 的主服务和数据、响应计数特征一致。
     private val service = ParcelUuid.fromString("0235733B-99C5-4197-B856-69219C2A3845")
@@ -118,6 +120,7 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
                     }
                     timeout?.let(main::removeCallbacks)
                     timeout = null
+                    ready = true
                     onStatus("RileyLink 已连接 · 前台保持连接")
                 }
             }
@@ -154,6 +157,7 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
     }
 
     private fun release() {
+        ready = false
         generation++
         timeout?.let(main::removeCallbacks)
         timeout = null
