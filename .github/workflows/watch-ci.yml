@@ -35,5 +35,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: loop-watch-debug
-          path: Loop-Watch/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            Loop-Watch/app/build/outputs/apk/debug/app-debug.apk
+            Loop-Watch/Install-Watch.ps1
           if-no-files-found: error

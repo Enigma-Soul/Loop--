@@ -37,6 +37,20 @@ class MainActivity : Activity() {
         store = ConnectionStore(this)
         probes = ProbePoller(this)
         connection = runCatching { store.load() }.getOrNull()
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            val pending = filesDir.resolve("setup.json")
+            if (pending.exists()) {
+                runCatching {
+                    val config = Connection.fromJson(pending.readText())
+                    store.save(config)
+                    connection = config
+                    filesDir.resolve("setup.ok").createNewFile()
+                }.onFailure {
+                    Toast.makeText(this, "导入失败，请检查配置", Toast.LENGTH_LONG).show()
+                }
+                pending.delete()
+            }
+        }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -51,16 +65,16 @@ class MainActivity : Activity() {
         })
         val bluetoothStatus = TextView(this).apply {
             gravity = Gravity.CENTER
-            text = "OrangeLink 蓝牙未测试"
+            text = "OrangeLink 未连接"
         }
         bluetoothCheck = BluetoothCheck(this) { bluetoothStatus.text = it }
         body.addView(bluetoothStatus)
         body.addView(Button(this).apply {
-            text = "测试 OrangeLink 蓝牙"
+            text = "连接 OrangeLink"
             setOnClickListener { requestBluetoothCheck() }
         })
         body.addView(Button(this).apply {
-            text = "断开蓝牙测试"
+            text = "断开蓝牙"
             setOnClickListener { bluetoothCheck.stop() }
         })
         setContentView(ScrollView(this).apply { addView(body) })
@@ -104,10 +118,10 @@ class MainActivity : Activity() {
     private fun configureBluetoothCheck() {
         val name = EditText(this).apply {
             setSingleLine()
-            setText("OrangeLink")
+            hint = "留空自动发现"
         }
         AlertDialog.Builder(this)
-            .setTitle("输入 OrangeLink 的蓝牙名称")
+            .setTitle("蓝牙名称（选填）")
             .setView(name)
             .setNegativeButton("取消", null)
             .setPositiveButton("扫描并连接") { _, _ -> bluetoothCheck.start(name.text.toString().trim()) }

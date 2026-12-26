@@ -8,12 +8,13 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
+import java.util.UUID
 
 @SuppressLint("MissingPermission")
 internal class BluetoothCheck(private val context: Context, private val onStatus: (String) -> Unit) {
@@ -24,18 +25,24 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
     private var timeout: Runnable? = null
     private var generation = 0
 
+    // 与 iOS RileyLinkBLEKit 的主服务和数据、响应计数特征一致。
+    private val service = ParcelUuid.fromString("0235733B-99C5-4197-B856-69219C2A3845")
+    private val data = UUID.fromString("C842E849-5028-42E2-867C-016ADADA9155")
+    private val responseCount = UUID.fromString("6E6C7910-B89E-43A5-A0FE-50C5E2B81F4A")
+
     fun start(name: String) {
         release()
-        if (name.isBlank()) {
-            onStatus("请输入设备的蓝牙名称")
-            return
-        }
         val revision = generation
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 main.post {
                     if (generation != revision || scan !== this) return@post
-                    if (result.scanRecord?.deviceName != name) return@post
+                    val record = result.scanRecord ?: return@post
+                    val label = record.deviceName.orEmpty()
+                    val advertised = record.serviceUuids?.contains(service) == true
+                    if (name.isBlank()) {
+                        if (!advertised && !label.startsWith("OrangeLink", ignoreCase = true)) return@post
+                    } else if (!label.equals(name, ignoreCase = true)) return@post
                     stopScan()
                     connect(result.device, revision)
                 }
@@ -56,12 +63,11 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
             }
             scanner = activeScanner
             scan = callback
-            val filters = listOf(ScanFilter.Builder().setDeviceName(name).build())
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-            activeScanner.startScan(filters, settings, callback)
-            onStatus("正在扫描 $name")
+            activeScanner.startScan(null, settings, callback)
+            onStatus("正在扫描 OrangeLink")
             scheduleTimeout(12_000) {
-                if (generation == revision && scan === callback) finish("扫描超时，未找到 $name")
+                if (generation == revision && scan === callback) finish("未找到设备，请检查是否已被 iPhone 占用")
             }
         } catch (_: SecurityException) {
             finish("蓝牙扫描或连接权限不可用")
@@ -78,13 +84,41 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
                     when {
                         status != BluetoothGatt.GATT_SUCCESS -> finish("蓝牙连接失败（$status）")
                         newState == BluetoothProfile.STATE_CONNECTED -> {
-                            onStatus("OrangeLink BLE 已连接 · 仅连通性测试")
-                            scheduleTimeout(5_000) {
-                                if (generation == revision) finish("BLE 测试成功，连接已释放")
+                            try {
+                                if (!connection.discoverServices()) {
+                                    finish("无法启动服务发现")
+                                    return@post
+                                }
+                            } catch (_: SecurityException) {
+                                finish("蓝牙连接权限不可用")
+                                return@post
+                            }
+                            onStatus("已连接，正在检查 RileyLink 服务")
+                            scheduleTimeout(12_000) {
+                                if (generation == revision) finish("服务发现超时")
                             }
                         }
                         newState == BluetoothProfile.STATE_DISCONNECTED -> finish("蓝牙已断开")
                     }
+                }
+            }
+
+            override fun onServicesDiscovered(connection: BluetoothGatt, status: Int) {
+                main.post {
+                    if (generation != revision || connection !== gatt) return@post
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        finish("服务发现失败（$status）")
+                        return@post
+                    }
+                    val link = connection.getService(service.uuid)
+                    if (link == null || link.getCharacteristic(data) == null ||
+                        link.getCharacteristic(responseCount) == null) {
+                        finish("缺少 RileyLink 主服务或特征")
+                        return@post
+                    }
+                    timeout?.let(main::removeCallbacks)
+                    timeout = null
+                    onStatus("RileyLink 已连接 · 前台保持连接")
                 }
             }
         }
@@ -104,7 +138,7 @@ internal class BluetoothCheck(private val context: Context, private val onStatus
     }
 
     fun stop() {
-        if (scan != null || gatt != null) finish("蓝牙测试已停止")
+        if (scan != null || gatt != null) finish("蓝牙已断开")
     }
 
     private fun finish(message: String) {
