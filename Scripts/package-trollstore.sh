@@ -3,7 +3,7 @@ set -euo pipefail
 
 stage=$(mktemp -d "$RUNNER_TEMP/trollstore.XXXXXX")
 app="$stage/Payload/Loop.app"
-ipa="$RUNNER_TEMP/Loop-iOS-16.3-TrollStore-test.ipa"
+ipa="$RUNNER_TEMP/Loop-iOS-16.3-TrollStore.ipa"
 ditto "$RUNNER_TEMP/ipa/Payload" "$stage/Payload"
 bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 group="group.${bundle}Group"
