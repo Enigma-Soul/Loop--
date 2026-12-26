@@ -43,6 +43,31 @@ class RemoteTests(unittest.TestCase):
             tables = con.execute("SELECT name FROM sqlite_master WHERE type='table'")
             self.assertEqual({row["name"] for row in tables}, {"probes"})
 
+    def test_link_roles_isolation_and_expiry(self):
+        client = self.client()
+        watch = self.headers("watch")
+        control = self.headers("control")
+        url = "/v1/sim/link/"
+        self.assertEqual(
+            client.post(url + "connected", headers=control).status_code, 403
+        )
+        self.assertEqual(client.get(url + "watch", headers=watch).status_code, 403)
+        self.assertEqual(client.post(url + "connected", headers=watch).status_code, 200)
+        self.assertEqual(
+            client.get(url + "other", headers=control).json()["state"], "unknown"
+        )
+        self.assertEqual(
+            client.get(url + "watch", headers=control).json()["state"], "connected"
+        )
+        client.post(url + "disconnected", headers=watch)
+        self.assertEqual(
+            client.get(url + "watch", headers=control).json()["state"], "disconnected"
+        )
+        with patch("libs.loop_remote.monotonic", return_value=10**15):
+            self.assertEqual(
+                client.get(url + "watch", headers=control).json()["state"], "unknown"
+            )
+
     def test_probe_requires_https_and_valid_role(self):
         client = self.client()
         url = "/v1/sim/probes"

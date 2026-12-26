@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import sqlite3
+from time import monotonic
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -155,6 +156,24 @@ def configure_loop(app, db, auth):
             )
         if "delivered" not in columns:
             con.execute("ALTER TABLE probes ADD COLUMN delivered REAL")
+
+    # 单进程内保存短时连接状态，服务重启后等待手表重新上报。
+    links: dict[str, tuple[str, float]] = {}
+
+    @app.post("/v1/sim/link/{state}")
+    async def report_link(
+        state: Literal["connected", "disconnected"],
+        device: str = Depends(auth("sim-watch")),
+    ):
+        links[device] = (state, monotonic())
+        return {"state": state}
+
+    @app.get("/v1/sim/link/{watch_id}")
+    async def read_link(watch_id: Identifier, _: str = Depends(auth("sim-control"))):
+        report = links.get(watch_id)
+        if report is None or monotonic() - report[1] >= 45:
+            return {"state": "unknown"}
+        return {"state": report[0], "age": int(monotonic() - report[1])}
 
     @app.post("/v1/sim/probes")
     def create_probe(probe: Probe, device: str = Depends(auth("sim-control"))):
