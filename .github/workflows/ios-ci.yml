@@ -3,7 +3,7 @@ run-name: iOS 双版打包
 
 on:
   push:
-    branches: [main, '16.3']
+    branches: [main, '16.3', 'feat/minimed-link']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -49,7 +49,9 @@ jobs:
         uses: actions/checkout@v5
         with:
           path: tooling
-          sparse-checkout: Scripts
+          sparse-checkout: |
+            Scripts
+            Loop/Views
           persist-credentials: false
       - name: Record build source
         run: echo "iOS ${{ matrix.ios }} / Loop ${{ matrix.source }} / Workspace ${{ matrix.workspace }}" >> "$GITHUB_STEP_SUMMARY"
@@ -58,6 +60,7 @@ jobs:
         working-directory: workspace
         run: |
           git -C Loop apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/widget-ios16.patch"
+          python3 "$GITHUB_WORKSPACE/tooling/Scripts/add-minimed-link.py" "$GITHUB_WORKSPACE/tooling" Loop
           git -C MedtrumKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/medtrumkit-ios16.patch"
           git -C LoopSupport apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/loopsupport-ios16.patch"
           git -C OmnipodKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/omnipodkit-ios16.patch"

@@ -518,6 +518,7 @@ extension SettingsView {
             
             cgmSection
                 .accessibilityIdentifier("settingsViewCGM")
+            MiniMedServerLink()
         }
     }
     
@@ -935,6 +936,101 @@ struct DisplaySettingsView: View {
         VStack(alignment: .leading) {
             Text(title)
             Text(detail).font(.footnote).foregroundColor(.secondary)
+        }
+    }
+}
+
+private struct MiniMedServerLink: View {
+    var body: some View {
+        NavigationLink(destination: MiniMedServerStatus()) {
+            Text("MiniMed · Loop Server")
+        }
+    }
+}
+
+private final class LinkRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private struct MiniMedServerStatus: View {
+    @State private var token = ""
+    @State private var active = false
+    @State private var message = "尚未查询"
+
+    private struct Snapshot: Decodable {
+        let state: String
+        let age: Int?
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("enigmasoul.dpdns.org · watch")
+                SecureField("控制端令牌（sim-control）", text: $token)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(active)
+                Toggle("查询手表连接", isOn: $active)
+                    .disabled(!active && token.count < 32)
+            }
+            Section {
+                Text(message)
+                Text("仅显示手表与 RileyLink 的蓝牙连接。无法判断泵状态或给药结果，原有泵设置不变。")
+                    .font(.footnote)
+            }
+        }
+        .navigationTitle("MiniMed · Loop Server")
+        .task(id: active) {
+            guard active else {
+                message = "未查询"
+                return
+            }
+            message = "正在查询"
+            await poll()
+        }
+        .onDisappear {
+            active = false
+            token = ""
+            message = "未查询"
+        }
+    }
+
+    @MainActor
+    private func poll() async {
+        let session = URLSession(configuration: .ephemeral, delegate: LinkRedirectPolicy(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        guard let url = URL(string: "https://enigmasoul.dpdns.org/v1/sim/link/watch") else { return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        while !Task.isCancelled {
+            do {
+                let (data, response) = try await session.data(for: request)
+                try Task.checkCancellation()
+                let code = (response as? HTTPURLResponse)?.statusCode
+                if code == 401 || code == 403 {
+                    message = "控制端令牌未获授权，请关闭查询后重新输入"
+                    return
+                }
+                guard code == 200 else { throw URLError(.badServerResponse) }
+                let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+                let time = Date().formatted(date: .omitted, time: .standard)
+                if let age = snapshot.age, (0..<45).contains(age),
+                   ["connected", "disconnected"].contains(snapshot.state) {
+                    let label = snapshot.state == "connected" ? "已连接" : "未连接"
+                    message = "上次查询 \(time) · \(age) 秒前上报\nRileyLink \(label)"
+                } else {
+                    message = "连接未知，请在手表前台打开 Loop Watch"
+                }
+            } catch {
+                if Task.isCancelled { return }
+                message = "无法获取手表状态"
+            }
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
         }
     }
 }
