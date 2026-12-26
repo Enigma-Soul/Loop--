@@ -4,23 +4,25 @@
 
 ## 下载与安装
 
-打开 [OPPO Watch CI](https://github.com/Enigma-Soul/Loop-Remote/actions/workflows/watch-ci.yml?query=branch%3Aloop-watch) 最近一次成功运行。在 Artifacts 中下载 `loop-watch-debug`，解压得到 `app-debug.apk`。开启手表的调试功能并连接 ADB 后运行：
+打开 [OPPO Watch CI](https://github.com/Enigma-Soul/Loop--/actions/workflows/watch-ci.yml?query=branch%3Aloop-watch) 最近一次成功运行。在 Artifacts 中下载 `loop-watch-debug`，解压后在产物根目录打开 PowerShell 7。手表开启调试并连接 ADB 后运行下面的脚本，在电脑上按提示输入手表令牌。
 
 ```powershell
-adb install -r .\app-debug.apk
+./Install-Watch.ps1
 ```
+
+默认地址为 `https://enigmasoul.dpdns.org`。可用 `-Adb` 指定 adb.exe 路径，`-Serial` 选择设备，`-Credentials` 指定包含 `watch.token` 的本地 JSON 文件。脚本使用 `adb install -r` 安装调试 APK，通过 `run-as` 将配置送入应用私有目录。应用启动后加密保存并删除临时配置。仅在可信电脑上使用，勿将凭证文件提交到仓库。
 
 安装能力和独立网络受手表型号、固件及运营商配置影响，需要在目标设备上验证。
 
 ## 连接服务器
 
-打开应用的「连接设置」，填写可从手表访问的 HTTPS 基址和具有 `sim-watch` 权限的台架令牌。调试构建允许使用已安装到手表的测试 CA。服务端的设置说明在 [loop-server 分支](https://github.com/Enigma-Soul/Loop-Remote/tree/loop-server)。
+打开应用的「连接设置」，填写可从手表访问的 HTTPS 基址和具有 `sim-watch` 权限的台架令牌。调试构建允许使用已安装到手表的测试 CA。服务端的设置说明在 [loop-server 分支](https://github.com/Enigma-Soul/Loop--/tree/loop-server)。
 
 ## OrangeLink 蓝牙连通性
 
-使用独立台架上的 OrangeLink，在手表上打开「测试 OrangeLink 蓝牙」，授权蓝牙权限并输入设备实际广播的名称。手表按该名称扫描，连接成功后约 5 秒释放连接。也可点击「断开蓝牙测试」立即停止。
+在独立台架上点击「连接 OrangeLink」并授权。名称留空会连接首个广播 RileyLink 主服务或以 OrangeLink 开头的设备。附近有多个设备时请填写完整名称。连接后会核对主服务、数据和响应计数特征。点击「断开蓝牙」或退出前台会释放连接。
 
-该测试只建立 BLE 连接。HTTPS 探针仍由手表应用内的模拟器处理，两项结果分别显示。
+若扫描超时，请确认测试设备没有被其他客户端占用。HTTPS 探针回执由模拟器生成，仅表示服务器通信正常。蓝牙连接不转发探针，也不会向泵写入指令。
 
 ## 本地构建
 
