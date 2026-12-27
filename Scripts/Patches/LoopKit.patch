@@ -1,3 +1,64 @@
+diff --git a/LoopKit/ExerciseKit/ExerciseStore.swift b/LoopKit/ExerciseKit/ExerciseStore.swift
+index 6c94572..33c9cb9 100644
+--- a/LoopKit/ExerciseKit/ExerciseStore.swift
++++ b/LoopKit/ExerciseKit/ExerciseStore.swift
+@@ -66,7 +66,7 @@ public final class ExerciseStore {
+ 
+     public static let readTypes: Set<HKObjectType> = Set([HKObjectType.workoutType()])
+         .union(StoredWorkout.distanceTypes)
+-        .union(StoredHealthSample.Kind.allCases.map(\.quantityType))
++        .union(StoredHealthSample.Kind.allCases.compactMap(\.quantityType))
+ 
+     public let healthStore: HKHealthStoreProtocol
+ 
+@@ -89,7 +89,7 @@ public final class ExerciseStore {
+     public func observe(workoutsChanged: @escaping @Sendable () -> Void, samplesChanged: @escaping @Sendable () -> Void) {
+         stopObserving()
+         observerQueries = [observerQuery(for: .workoutType(), onChange: workoutsChanged)]
+-            + StoredHealthSample.Kind.allCases.map { observerQuery(for: $0.quantityType, onChange: samplesChanged) }
++            + StoredHealthSample.Kind.allCases.compactMap(\.quantityType).map { observerQuery(for: $0, onChange: samplesChanged) }
+         observerQueries.forEach(healthStore.execute)
+     }
+ 
+@@ -124,8 +124,9 @@ public final class ExerciseStore {
+     }
+ 
+     public func executeSampleQuery(kind: StoredHealthSample.Kind, fromQueryAnchor queryAnchor: QueryAnchor, limit: Int) async throws -> (anchor: QueryAnchor, added: [StoredHealthSample], deleted: [UUID]) {
+-        try await withCheckedThrowingContinuation { continuation in
+-            let query = HKAnchoredObjectQuery(type: kind.quantityType, predicate: queryPredicate(), anchor: queryAnchor.anchor, limit: limit) { _, added, deleted, anchor, error in
++        guard let type = kind.quantityType else { return (queryAnchor, [], []) }
++        return try await withCheckedThrowingContinuation { continuation in
++            let query = HKAnchoredObjectQuery(type: type, predicate: queryPredicate(), anchor: queryAnchor.anchor, limit: limit) { _, added, deleted, anchor, error in
+                 if let error {
+                     continuation.resume(throwing: error)
+                     return
+diff --git a/LoopKit/ExerciseKit/StoredHealthSample.swift b/LoopKit/ExerciseKit/StoredHealthSample.swift
+index 86baa43..48e60c2 100644
+--- a/LoopKit/ExerciseKit/StoredHealthSample.swift
++++ b/LoopKit/ExerciseKit/StoredHealthSample.swift
+@@ -21,7 +21,7 @@ public struct StoredHealthSample: Equatable, Sendable {
+         case physicalEffort
+         case bodyMass
+ 
+-        public var quantityType: HKQuantityType {
++        public var quantityType: HKQuantityType? {
+             switch self {
+             case .heartRate: HKQuantityType(.heartRate)
+             case .restingHeartRate: HKQuantityType(.restingHeartRate)
+@@ -31,7 +31,12 @@ public struct StoredHealthSample: Equatable, Sendable {
+             case .vo2Max: HKQuantityType(.vo2Max)
+             case .activeEnergyBurned: HKQuantityType(.activeEnergyBurned)
+             case .stepCount: HKQuantityType(.stepCount)
+-            case .physicalEffort: HKQuantityType(.physicalEffort)
++            case .physicalEffort:
++                if #available(iOS 17, watchOS 10, *) {
++                    HKQuantityType(.physicalEffort)
++                } else {
++                    nil
++                }
+             case .bodyMass: HKQuantityType(.bodyMass)
+             }
+         }
 diff --git a/LoopKit/Presets/PresetsTraining.swift b/LoopKit/Presets/PresetsTraining.swift
 index c27b17e..3d6ed41 100644
 --- a/LoopKit/Presets/PresetsTraining.swift
@@ -56,6 +117,154 @@ index c27b17e..3d6ed41 100644
      
      public enum TrainingCompletionConfiguration {
          case trainingCompletion(PresetsTrainingCompletion)
+diff --git a/LoopKit/TemporaryScheduleOverrideHistory.swift b/LoopKit/TemporaryScheduleOverrideHistory.swift
+index 96fcf5f..d2dd5b0 100644
+--- a/LoopKit/TemporaryScheduleOverrideHistory.swift
++++ b/LoopKit/TemporaryScheduleOverrideHistory.swift
+@@ -7,7 +7,9 @@
+ //
+ 
+ import Foundation
++#if !LOOP_IOS16 || !os(iOS)
+ import SwiftData
++#endif
+ import os.log
+ 
+ public enum End: Equatable, Hashable, Codable, Sendable {
+@@ -70,7 +72,9 @@ public protocol TemporaryScheduleOverrideHistoryDelegate: AnyObject {
+ }
+ 
+ 
++#if !LOOP_IOS16 || !os(iOS)
+ @Model
++#endif
+ public final class TemporaryScheduleOverrideHistory {
+     
+     public static var relevantTimeWindow: TimeInterval = 1
+@@ -106,10 +110,48 @@ public final class TemporaryScheduleOverrideHistory {
+     
+     private var modificationCounter: Int64 = 0
+ 
+-    @Transient public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
++    #if !LOOP_IOS16 || !os(iOS)
++    @Transient
++    #endif
++    public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
+ 
+     public init() {}
+ 
++    #if LOOP_IOS16 && os(iOS)
++    private struct Snapshot: Codable {
++        let events: [OverrideEvent]
++        let tainted: [OverrideEvent]
++        let counter: Int64
++    }
++
++    private var storageURL: URL?
++
++    fileprivate convenience init(storageURL: URL) throws {
++        self.init()
++        if FileManager.default.fileExists(atPath: storageURL.path) {
++            let snapshot = try PropertyListDecoder().decode(Snapshot.self, from: Data(contentsOf: storageURL))
++            recentEvents = snapshot.events
++            taintedEventLog = snapshot.tainted
++            modificationCounter = snapshot.counter
++        }
++        self.storageURL = storageURL
++    }
++
++    private func saveHistory() {
++        guard let storageURL else { return }
++        let snapshot = Snapshot(events: recentEvents, tainted: taintedEventLog, counter: modificationCounter)
++        do {
++            try PropertyListEncoder().encode(snapshot).write(to: storageURL, options: .atomic)
++        } catch {
++            os_log("临时覆盖历史保存失败：%{public}@", type: .error, String(describing: error))
++        }
++    }
++    #else
++    private func saveHistory() {
++        try? modelContext?.save()
++    }
++    #endif
++
+     // SwiftData models don't run property observers, so this can't be a didSet on recentEvents.
+     private func eventsDidChange() {
+         modificationCounter += 1
+@@ -132,7 +174,7 @@ public final class TemporaryScheduleOverrideHistory {
+             cancelActiveOverride(at: enableDate)
+         }
+         delegate?.temporaryScheduleOverrideHistoryDidUpdate(self)
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     public func activeOverride(at date: Date) -> TemporaryScheduleOverride? {
+@@ -154,7 +196,7 @@ public final class TemporaryScheduleOverrideHistory {
+             }
+         }
+         eventsDidChange()
+-        try? modelContext?.save()
++        saveHistory()
+     }
+     
+     // Deletes overrides that start after the passed in override.
+@@ -181,7 +223,7 @@ public final class TemporaryScheduleOverrideHistory {
+         let enabledEvent = OverrideEvent(override: override, modificationCounter: modificationCounter)
+         recentEvents.append(enabledEvent)
+         eventsDidChange()
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     private func cancelActiveOverride(at date: Date) {
+@@ -203,7 +245,7 @@ public final class TemporaryScheduleOverrideHistory {
+             }
+         }
+         
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     public func resolvingRecentBasalSchedule(_ base: BasalRateSchedule, relativeTo referenceDate: Date = Date()) -> BasalRateSchedule {
+@@ -317,7 +359,7 @@ public final class TemporaryScheduleOverrideHistory {
+     func wipeHistory() {
+         recentEvents.removeAll()
+         modificationCounter = 0
+-        try? modelContext?.save()
++        saveHistory()
+     }
+     
+     public func queryByAnchor(_ anchor: QueryAnchor?) -> (resultOverrides: [TemporaryScheduleOverride], deletedOverrides: [TemporaryScheduleOverride], newAnchor: QueryAnchor)  {
+@@ -400,6 +442,22 @@ private extension Date {
+ @MainActor
+ public class TemporaryScheduleOverrideHistoryContainer {
+     public static let shared = TemporaryScheduleOverrideHistoryContainer()
++    #if LOOP_IOS16 && os(iOS)
++    private let history: TemporaryScheduleOverrideHistory
++
++    private init() {
++        do {
++            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++            history = try TemporaryScheduleOverrideHistory(storageURL: directory.appendingPathComponent("OverrideHistory-v1.plist"))
++        } catch {
++            // 保留无法读取的原文件，避免用空历史覆盖它。
++            os_log("临时覆盖历史读取失败：%{public}@", type: .error, String(describing: error))
++            history = TemporaryScheduleOverrideHistory()
++        }
++    }
++
++    public func fetch() -> TemporaryScheduleOverrideHistory { history }
++    #else
+     public let context: ModelContext
+ 
+     private static let log = OSLog(subsystem: "com.loopkit.LoopKit", category: "TemporaryScheduleOverrideHistoryContainer")
+@@ -473,4 +531,5 @@ public class TemporaryScheduleOverrideHistoryContainer {
+                    o.syncIdentifier.uuidString)
+         }
+     }
++    #endif
+ }
 diff --git a/LoopKitUI/CarbKit/CarbQuantityRow.swift b/LoopKitUI/CarbKit/CarbQuantityRow.swift
 index d25625f..8fc5054 100644
 --- a/LoopKitUI/CarbKit/CarbQuantityRow.swift

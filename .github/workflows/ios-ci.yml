@@ -65,6 +65,11 @@ jobs:
       - name: Build for iPhone
         working-directory: workspace
         run: |
+          # 17.6 由 Loop.xcconfig 设置，避免覆盖 SwiftPM 包自己的部署目标。
+          set --
+          if [[ "${{ matrix.ios }}" == "16.3" ]]; then
+            set -- IPHONEOS_DEPLOYMENT_TARGET=16.3 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LOOP_IOS16'
+          fi
           xcodebuild -version
           xcodebuild \
             -skipMacroValidation \
@@ -76,7 +81,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= \
-            IPHONEOS_DEPLOYMENT_TARGET=${{ matrix.ios }} \
+            "$@" \
             MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
             build
       - name: Verify iOS ${{ matrix.ios }} deployment targets
