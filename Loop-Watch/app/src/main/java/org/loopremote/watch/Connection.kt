@@ -4,15 +4,14 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
-import java.io.IOException
 import java.net.URI
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.net.ssl.HttpsURLConnection
 
 internal data class Connection(val endpoint: String, val simulator: String) {
     private val base = URI(endpoint)
@@ -20,24 +19,8 @@ internal data class Connection(val endpoint: String, val simulator: String) {
     init {
         require(base.scheme == "https" && base.host != null &&
             base.userInfo == null && base.query == null && base.fragment == null)
-        require(simulator.length >= 32)
-    }
-
-    fun request(path: String, method: String = "GET"): String {
-        val url = URI(endpoint.trimEnd('/') + path).toURL()
-        val connection = url.openConnection() as HttpsURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 5_000
-            connection.requestMethod = method
-            connection.setRequestProperty("Authorization", "Bearer $simulator")
-            val status = connection.responseCode
-            if (status != 200) throw HttpStatusException(status)
-            return connection.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
+        require(simulator.length >= 32 && simulator.all { it.code in 33..126 })
+        endpoint.toHttpUrl()
     }
 
     fun toJson() = JSONObject().put("endpoint", endpoint)
@@ -50,7 +33,6 @@ internal data class Connection(val endpoint: String, val simulator: String) {
     }
 }
 
-internal class HttpStatusException(val statusCode: Int) : IOException("HTTP $statusCode")
 
 internal class ConnectionStore(context: Context) {
     private val preferences = context.getSharedPreferences("connection", Context.MODE_PRIVATE)

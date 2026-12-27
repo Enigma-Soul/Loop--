@@ -1,0 +1,105 @@
+package org.loopremote.watch
+
+import android.os.Handler
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+internal class WatchStream(
+    private val ready: () -> Boolean,
+    private val status: (String) -> Unit
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private var socket: WebSocket? = null
+    private var delay = 1000L
+    private val heartbeat = Runnable { report() }
+
+    fun start(target: Connection) {
+        stop()
+        delay = 1000L
+        connect(target)
+    }
+
+    private fun connect(target: Connection) {
+        val url = target.endpoint.trimEnd('/').replaceFirst("https://", "wss://")
+        val request = Request.Builder().url("$url/v1/sim/ws/watch")
+            .header("Authorization", "Bearer ${target.simulator}").build()
+        status("正在连接 WSS")
+        socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                main.post {
+                    if (socket !== webSocket) return@post
+                    delay = 1000L
+                    status("WSS 已连接")
+                    report()
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                main.post {
+                    if (socket !== webSocket) return@post
+                    val frame = runCatching { JSONObject(text) }.getOrNull() ?: return@post
+                    when (frame.optString("type")) {
+                        "probe" -> {
+                            val id = frame.optString("probe_id")
+                            if (!idPattern.matches(id)) return@post
+                            // 仅回送合成探针编号，不访问蓝牙。
+                            webSocket.send(JSONObject().put("type", "receipt").put("probe_id", id).toString())
+                        }
+                        "confirmed" -> status("WSS 已连接 · 模拟回执已确认")
+                        "error" -> status("WSS 已连接 · 模拟探针未确认")
+                    }
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                retry(webSocket, code == 1008)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                retry(webSocket, response?.code == 403 || response?.code == 401)
+            }
+
+            private fun retry(failed: WebSocket, denied: Boolean) {
+                main.post {
+                    if (socket !== failed) return@post
+                    socket = null
+                    main.removeCallbacks(heartbeat)
+                    if (denied) {
+                        status("WSS 未获授权，请检查令牌")
+                    } else {
+                        status("WSS 已断开，正在重试")
+                        main.postDelayed({ connect(target) }, delay)
+                        delay = (delay * 2).coerceAtMost(30000L)
+                    }
+                }
+            }
+        })
+    }
+
+    fun report() {
+        main.removeCallbacks(heartbeat)
+        val current = socket ?: return
+        val state = if (ready()) "connected" else "disconnected"
+        current.send(JSONObject().put("type", "link").put("state", state).toString())
+        main.postDelayed(heartbeat, 15000L)
+    }
+
+    fun stop() {
+        main.removeCallbacksAndMessages(null)
+        socket?.close(1000, null)
+        socket = null
+    }
+
+    private companion object {
+        val idPattern = Regex("[A-Za-z0-9_.:-]{1,128}")
+        val client = OkHttpClient.Builder().followRedirects(false)
+            .pingInterval(20, TimeUnit.SECONDS).build()
+    }
+}

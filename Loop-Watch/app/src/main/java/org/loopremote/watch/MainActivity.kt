@@ -7,8 +7,6 @@ import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
@@ -17,28 +15,18 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private val main = Handler(Looper.getMainLooper())
-    private val network = Executors.newSingleThreadExecutor()
-    private val reports = Executors.newSingleThreadExecutor()
-    private val heartbeat = Runnable { reportLink() }
-    @Volatile private var reportVersion = 0
-    private val timer = Runnable { refresh() }
+    private lateinit var stream: WatchStream
     private lateinit var store: ConnectionStore
-    private lateinit var probes: ProbePoller
     private lateinit var statusView: TextView
     private lateinit var bluetoothCheck: BluetoothCheck
     private var connection: Connection? = null
-    private var generation = 0
-    private var foreground = false
-    private var inFlight = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ConnectionStore(this)
-        probes = ProbePoller(this)
+        stream = WatchStream({ bluetoothCheck.ready }) { statusView.text = it }
         connection = runCatching { store.load() }.getOrNull()
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val pending = filesDir.resolve("setup.json")
@@ -72,7 +60,7 @@ class MainActivity : Activity() {
         }
         bluetoothCheck = BluetoothCheck(this) {
             bluetoothStatus.text = it
-            reportLink()
+            stream.report()
         }
         body.addView(bluetoothStatus)
         body.addView(Button(this).apply {
@@ -89,31 +77,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        foreground = true
-        reportLink()
-        refresh()
+        connection?.let(stream::start)
     }
 
     override fun onStop() {
-        foreground = false
-        main.removeCallbacks(heartbeat)
-        main.removeCallbacks(timer)
         bluetoothCheck.stop()
+        stream.stop()
         super.onStop()
-    }
-
-    private fun reportLink() {
-        main.removeCallbacks(heartbeat)
-        val version = ++reportVersion
-        val target = connection ?: return
-        val state = if (bluetoothCheck.ready) "connected" else "disconnected"
-        reports.execute {
-            if (version == reportVersion) {
-                // 上报失败时服务端自动过期，不重放旧状态。
-                runCatching { target.request("/v1/sim/link/$state", "POST") }
-            }
-        }
-        if (foreground) main.postDelayed(heartbeat, 15_000)
     }
 
     private fun requestBluetoothCheck() {
@@ -150,47 +120,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    override fun onDestroy() {
-        generation++
-        network.shutdownNow()
-        reports.shutdown()
-        super.onDestroy()
-    }
-
-    private fun refresh() {
-        val target = connection ?: return
-        if (inFlight) return
-        main.removeCallbacks(timer)
-        inFlight = true
-        val revision = generation
-        network.execute {
-            val result = runCatching { probes.poll(target) }
-            main.post {
-                inFlight = false
-                if (!foreground || revision != generation) {
-                    if (foreground) refresh()
-                    return@post
-                }
-                statusView.text = result.fold(
-                    onSuccess = { status ->
-                        buildList {
-                            add("台架连接正常")
-                            if (status.confirmed > 0) add("回执已确认 ${status.confirmed} 条")
-                            if (status.unavailable > 0) add("探针已结束 ${status.unavailable} 条")
-                        }.joinToString("\n")
-                    },
-                    onFailure = { failure ->
-                        when ((failure as? HttpStatusException)?.statusCode) {
-                            401, 403 -> "台架令牌未获授权"
-                            else -> "台架通信或记录失败，将重试"
-                        }
-                    },
-                )
-                main.postDelayed(timer, 30_000)
-            }
-        }
-    }
-
     private fun configure() {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun field(label: String, initial: String = "", secret: Boolean = false) = EditText(this).apply {
@@ -217,10 +146,7 @@ class MainActivity : Activity() {
                 }
                 result.onSuccess {
                     connection = it
-                    generation++
-                    reportLink()
-                    statusView.text = "正在连接"
-                    refresh()
+                    stream.start(it)
                     dialog.dismiss()
                 }.onFailure {
                     Toast.makeText(this, "请检查 HTTPS 地址和令牌", Toast.LENGTH_SHORT).show()
