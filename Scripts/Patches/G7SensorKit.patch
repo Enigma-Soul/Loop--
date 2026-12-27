@@ -1,0 +1,33 @@
+--- a/G7SensorKitUI/Views/G7SettingsView.swift
++++ b/G7SensorKitUI/Views/G7SettingsView.swift
+@@ -175,7 +175,7 @@
+                 .navigationBarItems(leading: Button(LocalizedString("Cancel", comment: "Button text to cancel G7 setup")) { showingShareSignIn = false })
+             }
+         }
+-        .onChange(of: scenePhase) { _, phase in
++        .onChange(of: scenePhase) { phase in
+             if phase == .active {
+                 viewModel.refreshEnvironment()
+             }
+--- a/G7SensorKitUI/Views/Onboarding/G7DexcomAppWarningView.swift
++++ b/G7SensorKitUI/Views/Onboarding/G7DexcomAppWarningView.swift
+@@ -121,7 +121,7 @@
+         // `onAppear` does not fire again and the check has to be redone here
+         // or it reports what was true before the user went to do the thing
+         // this screen asked for.
+-        .onChange(of: scenePhase) { _, phase in
++        .onChange(of: scenePhase) { phase in
+             if phase == .active {
+                 isInstalled = isDexcomAppInstalled()
+                 if !isInstalled {
+--- a/G7SensorKitUI/Views/Onboarding/G7EnterCodeView.swift
++++ b/G7SensorKitUI/Views/Onboarding/G7EnterCodeView.swift
+@@ -39,7 +39,7 @@
+                     .foregroundColor(.clear)
+                     .accentColor(.clear)
+                     .opacity(0.02)
+-                    .onChange(of: code) { _, newValue in
++                    .onChange(of: code) { newValue in
+                         // Sanitising re-enters this handler, so wait for
+                         // the second pass before acting on the code.
+                         let sanitized = String(newValue.filter(\.isNumber).prefix(4))

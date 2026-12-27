@@ -1,0 +1,20 @@
+--- a/LibreTransmitterUI/Views/Settings/GlucoseSettingsView.swift
++++ b/LibreTransmitterUI/Views/Settings/GlucoseSettingsView.swift
+@@ -45,7 +45,7 @@
+                     Text("Temperature").tag(GlucoseSmoothingMode.temperature)
+                     Text("Glucose (previous)").tag(GlucoseSmoothingMode.glucose)
+                 }
+-                .onChange(of: smoothingMode) { _, mode in
++                .onChange(of: smoothingMode) { mode in
+                     UserDefaults.standard.glucoseSmoothingMode = mode
+                 }
+             } header: {
+@@ -91,7 +91,7 @@
+             }
+             Section(header: Text(LocalizedString("Debug options", comment: "Text describing header for debug options in glucosesettingsview")), footer: Text(LocalizedString("Adds a lot of data to the Issue Report ", comment: "Text informing user of potentially large reports"))) {
+                 Toggle("Persist sensordata", isOn: $shouldPersistSensorData)
+-                    .onChange(of: shouldPersistSensorData) { _, newValue in
++                    .onChange(of: shouldPersistSensorData) { newValue in
+                         if !newValue {
+                             UserDefaults.standard.queuedSensorData = nil
+                         }

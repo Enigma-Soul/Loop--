@@ -9,3 +9,14 @@
              loadScreenshots(items)
          }
          .alert(LocalizedString("Report Submitted", comment: "Title of the alert after an issue report was submitted"), isPresented: Binding(get: { sentReportID != nil }, set: { if !$0 { sentReportID = nil } })) {
+--- a/LoopSupportKitUI/Views/UsageDataPrivacyPreferenceView.swift
++++ b/LoopSupportKitUI/Views/UsageDataPrivacyPreferenceView.swift
+@@ -78,7 +78,7 @@
+                        sharingPreference: .shareUsageDetailsWithDevelopers)
+             }
+         }
+-        .onChange(of: preference) { _, newValue in
++        .onChange(of: preference) { newValue in
+             didChoosePreference?(newValue)
+         }
+     }

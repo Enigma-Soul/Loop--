@@ -15,3 +15,14 @@ index ddac903..0d33964 100644
          // Before NFC: activation starts the sensor's wear clock, so don't
          // activate one we couldn't then authorize.
          try await Self.ensureAppIdentities()
+--- a/LibreLoopUI/Views/LibreLoopRecoveryView.swift
++++ b/LibreLoopUI/Views/LibreLoopRecoveryView.swift
+@@ -31,7 +31,7 @@
+                             .autocorrectionDisabled()
+                             .textInputAutocapitalization(.never)
+                             .monospaced()
+-                            .onChange(of: receiverIDInput) { _, _ in validationError = nil }
++                            .onChange(of: receiverIDInput) { _ in validationError = nil }
+                         Text(LocalizedString("Example: `78563412`. If this sensor was paired with this app before, the value is shown as \"Receiver ID\" in the Debug Info section of the Libre 3 CGM settings page.", comment: "Receiver ID field help text"))
+                             .font(.footnote)
+                             .foregroundStyle(.secondary)
