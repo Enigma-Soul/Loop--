@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopKitUI
 import SwiftUI
@@ -35,6 +36,11 @@ struct EditPresetDurationView: View {
     }
     
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         ZStack {
             Color(UIColor.secondarySystemBackground)
                 .edgesIgnoringSafeArea(.all)

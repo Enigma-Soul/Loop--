@@ -67,6 +67,7 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild \
+            -skipMacroValidation \
             -workspace LoopWorkspace.xcworkspace \
             -scheme LoopWorkspace \
             -configuration Release \

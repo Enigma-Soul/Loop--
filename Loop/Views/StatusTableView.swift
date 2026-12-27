@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopKitUI
 import SwiftUI
@@ -96,7 +97,7 @@ struct StatusTableView: View {
     @ViewBuilder
     var wrappedView: some View { wrapped }
     
-    @Bindable var viewModel: StatusTableViewModel
+    let viewModel: StatusTableViewModel
     
     init(viewModel: StatusTableViewModel) {
         self.viewModel = viewModel
@@ -124,6 +125,11 @@ struct StatusTableView: View {
     }
 
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         ActionTabView {
             wrappedView
                 .ignoresSafeArea(edges: [.horizontal, .bottom])
@@ -132,7 +138,7 @@ struct StatusTableView: View {
                         await viewController.reloadData(animated: true)
                     }
                 }
-                .sheet(item: $viewModel.pendingPreset) { preset in
+                .sheet(item: Binding(get: { viewModel.pendingPreset }, set: { viewModel.pendingPreset = $0 })) { preset in
                     // This is the active preset; edit disabled
                     PresetDetentView(preset: preset, roundBasalRate: viewModel.loopDataManager.deliveryDelegate?.roundBasalRate, didTapEdit: { })
                         .accessibilityIdentifier("bar_Presets")

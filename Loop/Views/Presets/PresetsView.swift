@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopKitUI
 import SwiftUI
@@ -118,6 +119,11 @@ struct PresetsView: View {
     let roundBasalRate: ((Double) -> Double)?
 
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 VStack(spacing: 20) {
@@ -446,7 +452,7 @@ struct PresetsView: View {
         .frame(width: 200)
         .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(12)
-        .presentationCompactAdaptation(.popover)
+        .compactPopoverIfAvailable()
     }
 
     private var dismissButton: some View {
@@ -479,5 +485,15 @@ extension PresetCard {
             activePresetId: activePresetId,
             effectiveCorrectionRange: effectiveCorrectionRange
         )
+    }
+}
+
+private extension View {
+    @ViewBuilder func compactPopoverIfAvailable() -> some View {
+        if #available(iOS 16.4, *) {
+            presentationCompactAdaptation(.popover)
+        } else {
+            self
+        }
     }
 }

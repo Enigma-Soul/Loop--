@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D73A71A3075111AAB2000003 /* Perception in Frameworks */ = {isa = PBXBuildFile; productRef = D73A71A3075111AAB2000002 /* Perception */; };
 		A34560BF1D144BD4BA541495 /* CarbEntryTimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0F1B6B8F9A84BD0ADB82C3A /* CarbEntryTimeTests.swift */; };
 		2D6C6BECA0934A02962AACF7 /* WatchCarbEntryDateBoundsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5DE3054A65C4783AEC58F3A /* WatchCarbEntryDateBoundsTests.swift */; };
 		6415B486B22C4623A5840866 /* WatchCarbEntryRequestHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C4579DBE2140BE95D5A5A9 /* WatchCarbEntryRequestHandlerTests.swift */; };
@@ -1687,6 +1688,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D73A71A3075111AAB2000003 /* Perception in Frameworks */,
 				C1D6EEA02A06C7270047DE5C /* MKRingProgressView in Frameworks */,
 				43F5C2C91B929C09003EB13D /* HealthKit.framework in Frameworks */,
 				43D9FFD621EAE05D00AF44BF /* LoopCore.framework in Frameworks */,
@@ -3168,6 +3170,7 @@
 			);
 			name = Loop;
 			packageProductDependencies = (
+				D73A71A3075111AAB2000002 /* Perception */,
 				C1F00C5F285A802A006302C5 /* SwiftCharts */,
 				C1D6EE9F2A06C7270047DE5C /* MKRingProgressView */,
 				C1735B1D2A0809830082BB8A /* ZIPFoundation */,
@@ -3401,6 +3404,7 @@
 			);
 			mainGroup = 43776F831B8022E90074EA36;
 			packageReferences = (
+				D73A71A3075111AAB2000001 /* swift-perception */,
 				C1CCF10B2858F4F70035389C /* XCRemoteSwiftPackageReference "SwiftCharts" */,
 				C1D6EE9E2A06C7270047DE5C /* XCRemoteSwiftPackageReference "MKRingProgressView" */,
 				C1735B1C2A0809830082BB8A /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
@@ -5630,6 +5634,11 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		D73A71A3075111AAB2000001 /* swift-perception */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-perception";
+			requirement = {kind = exactVersion; version = 2.0.12; };
+		};
 		C1735B1C2A0809830082BB8A /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/LoopKit/ZIPFoundation.git";
@@ -5657,6 +5666,7 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		D73A71A3075111AAB2000002 /* Perception */ = {isa = XCSwiftPackageProductDependency; package = D73A71A3075111AAB2000001; productName = Perception; };
 		C11B9D5A286778A800500CF8 /* SwiftCharts */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = C1CCF10B2858F4F70035389C /* XCRemoteSwiftPackageReference "SwiftCharts" */;

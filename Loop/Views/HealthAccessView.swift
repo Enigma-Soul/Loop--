@@ -5,6 +5,7 @@
 //  Copyright © 2026 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import HealthKit
 import LoopKit
 import LoopKitUI
@@ -33,6 +34,11 @@ struct HealthAccessView: View {
     @State private var carbStatus: HKAuthorizationStatus = .notDetermined
 
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         List {
             Section {
                 statusRow(label: NSLocalizedString("Glucose", comment: "Health access row label for glucose"), status: glucoseStatus)

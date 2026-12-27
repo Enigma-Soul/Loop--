@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopKitUI
 import SwiftUI
@@ -144,6 +145,11 @@ struct PresetDetentView: View {
     }
 
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         NavigationStack {
             VStack(spacing: 24) {
                 VStack(spacing: 16) {

@@ -2,6 +2,33 @@
 
 <img src="/Documentation/AppIcon.png?raw=true" alt="Loop app icon" width="128">
 
+## 开发与发布
+
+本仓库基于 [LoopKit/Loop](https://github.com/LoopKit/Loop)。原有 OrangeLink 连接保留，WSS 页面仅显示手表连接状态。
+
+| 分支 | 用途 |
+| --- | --- |
+| `main` | GitHub 默认分支和稳定版。仅接收本仓库 `develop` 通过 CI 的 PR |
+| `develop` | 日常开发和测试。临时分支使用 `feat/*`、`fix/*`、`test/*` |
+| [loop-watch](https://github.com/Enigma-Soul/Loop--/tree/loop-watch) | 独立的 OPPO Watch 客户端 |
+| [loop-server](https://github.com/Enigma-Soul/Loop--/tree/loop-server) | 独立的服务器 |
+
+### iOS 构建
+
+在 [Actions](https://github.com/Enigma-Soul/Loop--/actions) 查看开发构建。同分支新提交会取消过期构建。工作流合入默认分支后，可通过 `gh workflow run ios-ci.yml --ref develop` 手动构建。
+
+两档最低系统版本共用当前提交、LoopWorkspace 依赖和 Release 配置。依赖兼容补丁位于 [Scripts/Patches](Scripts/Patches)，构建步骤见 [ios-ci.yml](.github/workflows/ios-ci.yml)。每档分别输出 unsigned 和 TrollStore IPA。
+
+- `Loop-iOS-16.3-{unsigned,TrollStore}.ipa`
+- `Loop-iOS-17.6-{unsigned,TrollStore}.ipa`
+
+从已验证的稳定提交推送 `v*` 标签后，CI 会在四个产物全部通过检查时创建 GitHub Release。迁移前的 iOS 提交保存在 `archive/pre-unify/*` 标签下。
+
+> [!WARNING]
+> 统一版仍在验证中。打包成功不能证明设备兼容性或输注安全性。请使用模拟设备测试。
+
+## Upstream overview
+
 [![Join the chat at https://loop.zulipchat.com](https://img.shields.io/badge/zulip-join_chat-brightgreen.svg)](https://loop.zulipchat.com)
 
 Loop is an open-source automated insulin delivery app for iPhone and Apple Watch. It reads glucose from a continuous glucose monitor (CGM), forecasts glucose from insulin, carbs and recent trends, and adjusts delivery on a compatible insulin pump. It is a stone resting on the boulders of work done by many others.

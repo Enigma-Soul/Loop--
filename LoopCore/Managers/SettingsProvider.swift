@@ -7,9 +7,8 @@
 
 import Foundation
 import LoopKit
-import Observation
 
-public protocol SettingsProvider: Observable {
+public protocol SettingsProvider: AnyObject {
     var settings: StoredSettings { get }
     var dosingEnabled: Bool { get }
 

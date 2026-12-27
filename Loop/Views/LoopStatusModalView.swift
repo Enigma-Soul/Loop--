@@ -6,6 +6,7 @@
 //  Copyright © 2025 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import SwiftUI
 import LoopKit
 import LoopKitUI
@@ -16,7 +17,7 @@ struct LoopStatusModalView: View {
 
     @State private var appear = false
 
-    @Bindable var viewModel: LoopStatusModalViewModel
+    let viewModel: LoopStatusModalViewModel
 
     let onDismiss: () -> Void
     let onNavigateToSettings: () -> Void
@@ -34,6 +35,11 @@ struct LoopStatusModalView: View {
     }
     
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         VStack {
             closeButton
                 .padding(5)
@@ -141,7 +147,7 @@ struct LoopStatusModalView: View {
 }
 
 @MainActor
-@Observable
+@Perceptible
 class LoopStatusModalViewModel {
     
     private weak var deviceManager: DeviceDataManager?

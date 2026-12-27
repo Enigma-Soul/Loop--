@@ -5,21 +5,21 @@
 //  Copyright © 2026 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import HealthKit
 import LoopKit
-import Observation
 import os.log
 
 @MainActor
-@Observable
+@Perceptible
 final class ExerciseDataSharing {
     private(set) var isEnabled: Bool
 
-    @ObservationIgnored private let exerciseStore: ExerciseStore
-    @ObservationIgnored private let healthStore: HKHealthStore
-    @ObservationIgnored private weak var remoteDataServicesManager: RemoteDataServicesManager?
-    @ObservationIgnored private let userDefaults: UserDefaults
-    @ObservationIgnored private let log = OSLog(category: "ExerciseDataSharing")
+    @PerceptionIgnored private let exerciseStore: ExerciseStore
+    @PerceptionIgnored private let healthStore: HKHealthStore
+    @PerceptionIgnored private weak var remoteDataServicesManager: RemoteDataServicesManager?
+    @PerceptionIgnored private let userDefaults: UserDefaults
+    @PerceptionIgnored private let log = OSLog(category: "ExerciseDataSharing")
 
     init(exerciseStore: ExerciseStore, healthStore: HKHealthStore, remoteDataServicesManager: RemoteDataServicesManager, userDefaults: UserDefaults = .standard) {
         self.exerciseStore = exerciseStore

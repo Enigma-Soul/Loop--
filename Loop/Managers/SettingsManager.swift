@@ -6,6 +6,7 @@
 //  Copyright © 2022 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import Foundation
 import LoopKit
 import UserNotifications
@@ -23,7 +24,7 @@ protocol DeviceStatusProvider {
 }
 
 @MainActor
-@Observable
+@Perceptible
 class SettingsManager {
 
     let settingsStore: SettingsStore?

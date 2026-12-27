@@ -19,7 +19,9 @@ public enum InsulinDeliveryWatchState: Int, Equatable {
     case noDelivery
 }
 
+#if os(watchOS)
 @Observable
+#endif
 public final class WatchContext: RawRepresentable {
     public typealias RawValue = [String: Any]
 

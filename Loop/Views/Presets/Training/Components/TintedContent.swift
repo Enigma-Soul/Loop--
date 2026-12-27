@@ -8,8 +8,7 @@
 
 import SwiftUI
 
-@Observable
-private class TintColor {
+private class TintColor: ObservableObject {
     let color: Color
     
     init(color: Color) {
@@ -50,7 +49,7 @@ struct TintedContent<Content: View>: View {
             
             VStack(alignment: .leading, spacing: 16) {
                 content()
-                    .environment(TintColor(color: tint))
+                    .environmentObject(TintColor(color: tint))
             }
         }
         .padding(16)
@@ -63,7 +62,7 @@ struct TintedContent<Content: View>: View {
 
 struct TintedTip: View {
     
-    @Environment(TintColor.self) private var tintColor
+    @EnvironmentObject private var tintColor: TintColor
     
     let text: Text
     

@@ -8,10 +8,10 @@
 
 import Combine
 import Foundation
-import Observation
+import Perception
 
 public func withObservationTracking<T: Sendable>(of value: @escaping @autoclosure () -> T, execute: @escaping (T) -> Void) {
-    Observation.withObservationTracking {
+    withPerceptionTracking {
         execute(value())
     } onChange: {
         RunLoop.current.perform {
@@ -22,7 +22,7 @@ public func withObservationTracking<T: Sendable>(of value: @escaping @autoclosur
 
 
 enum ObservablePublishers {
-    static func tracking<Object: Observable, Value>(
+    static func tracking<Object: Perceptible, Value>(
         _ object: Object,
         keyPath: KeyPath<Object, Value>
     ) -> AnyPublisher<Value, Never> {

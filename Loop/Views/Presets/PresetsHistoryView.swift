@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopCore
 import LoopKitUI
@@ -55,6 +56,11 @@ struct PresetsHistoryView: View {
     }
     
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         Group {
             if overrides.values.flatMap({ $0 }).isEmpty {
                 ZStack {
