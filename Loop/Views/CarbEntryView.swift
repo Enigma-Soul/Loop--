@@ -298,7 +298,7 @@ extension CarbEntryView {
             .padding(.horizontal)
             .background(CardBackground())
             .padding(.horizontal)
-            .onChange(of: viewModel.selectedFavoriteFoodIndex) { _, newIndex in collapseFavoriteFoodsRowIfNeeded(newIndex) }
+            .onChange(of: viewModel.selectedFavoriteFoodIndex) { newIndex in collapseFavoriteFoodsRowIfNeeded(newIndex) }
         }
     }
     

@@ -59,7 +59,7 @@ struct PresetsView: View {
     @Environment(\.temporaryPresetsManager) private var temporaryPresetsManager
     @Environment(\.dismiss) private var dismiss
     
-    @State private var trainingCompletion: PresetsTrainingCompletion
+    @StateObject private var trainingCompletion: PresetsTrainingCompletion
     @State private var editMode: EditMode = .inactive
     @State private var showingMenu: Bool = false
     @State private var presentCreateView: Bool = false
@@ -85,7 +85,7 @@ struct PresetsView: View {
         trainingContent: [MediaContent],
         automationHistory: @escaping () -> [AutomationHistoryEntry]
     ) {
-        self.trainingCompletion = PresetsTrainingCompletion(allowDebugFeatures: FeatureFlags.allowDebugFeatures)
+        self._trainingCompletion = StateObject(wrappedValue: PresetsTrainingCompletion(allowDebugFeatures: FeatureFlags.allowDebugFeatures))
         self.roundBasalRate = roundBasalRate
         self.carbStore = carbStore
         self.doseStore = doseStore
@@ -328,7 +328,8 @@ struct PresetsView: View {
         .alert(isPresented: $presentTrainingNeededAlert) {
             trainingNeededAlert
         }
-        .onChange(of: temporaryPresetsManager.showsActivityPresets, initial: true) { _, showsActivityPresets in
+        .onAppear { trainingCompletion.exerciseRequired = temporaryPresetsManager.showsActivityPresets }
+        .onChange(of: temporaryPresetsManager.showsActivityPresets) { showsActivityPresets in
             trainingCompletion.exerciseRequired = showsActivityPresets
         }
     }

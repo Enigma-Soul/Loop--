@@ -377,7 +377,7 @@ private struct TimePickerView: View {
                 .datePickerStyle(.wheel)
                 .labelsHidden()
         }
-        .onChange(of: pickerDate) { _, date in
+        .onChange(of: pickerDate) { date in
             let c = Calendar.current.dateComponents([.hour, .minute], from: date)
             minuteOfDay = (c.hour ?? 0) * 60 + (c.minute ?? 0)
         }

@@ -1,29 +1,39 @@
 name: iOS IPA
-run-name: iOS 双版打包
-
 on:
   push:
-    branches: [main, '16.3', 'feat/minimed-link']
+    branches: [develop, main, 'feat/**', 'fix/**', 'test/**']
+    tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  WORKSPACE_REV: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
+
 jobs:
+  source:
+    name: iOS source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict stable merges
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          test "$GITHUB_HEAD_REF" = develop
+          test "${{ github.event.pull_request.head.repo.id }}" = "${{ github.event.repository.id }}"
   build:
+    needs: source
     name: iOS ${{ matrix.ios }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - ios: '17.6'
-            workspace: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
-            source: ${{ github.sha }}
-          - ios: '16.3'
-            workspace: 913a8254202369d6c54e48f24801d79a7ecfc0dc
-            source: 813f07cb18bf0d31c2dbd720b68703e454d9691e
+        ios: ['17.6', '16.3']
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
@@ -31,7 +41,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: LoopKit/LoopWorkspace
-          ref: ${{ matrix.workspace }}
+          ref: ${{ env.WORKSPACE_REV }}
           path: workspace
           persist-credentials: false
       - name: Check out workspace dependencies
@@ -42,28 +52,16 @@ jobs:
       - name: Check out Loop source
         uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.source }}
           path: workspace/Loop
           persist-credentials: false
-      - name: Check out compatibility scripts
-        uses: actions/checkout@v5
-        with:
-          path: tooling
-          sparse-checkout: |
-            Scripts
-            Loop/Views
-          persist-credentials: false
-      - name: Record build source
-        run: echo "iOS ${{ matrix.ios }} / Loop ${{ matrix.source }} / Workspace ${{ matrix.workspace }}" >> "$GITHUB_STEP_SUMMARY"
-      - name: Apply iOS 16 compatibility patches
-        if: matrix.ios == '16.3'
+      - name: Prepare common dependencies
         working-directory: workspace
         run: |
-          git -C Loop apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/widget-ios16.patch"
-          python3 "$GITHUB_WORKSPACE/tooling/Scripts/add-minimed-link.py" "$GITHUB_WORKSPACE/tooling" Loop
-          git -C MedtrumKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/medtrumkit-ios16.patch"
-          git -C LoopSupport apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/loopsupport-ios16.patch"
-          git -C OmnipodKit apply "$GITHUB_WORKSPACE/tooling/Scripts/Patches/omnipodkit-ios16.patch"
+          echo "iOS ${{ matrix.ios }} / Loop $GITHUB_SHA / Workspace $WORKSPACE_REV" >> "$GITHUB_STEP_SUMMARY"
+          for module in LoopKit MedtrumKit LoopSupport OmnipodKit; do
+            patch="$PWD/Loop/Scripts/Patches/$module.patch"
+            git -C "$module" apply "$patch"
+          done
       - name: Build for iPhone
         working-directory: workspace
         run: |
@@ -82,7 +80,7 @@ jobs:
             build
       - name: Verify iOS ${{ matrix.ios }} deployment targets
         run: |
-          python3 tooling/Scripts/check-ios-deployment.py \
+          python3 workspace/Loop/Scripts/check-ios-deployment.py \
             "$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app" ${{ matrix.ios }}
       - name: Package unsigned IPA
         run: |
@@ -100,11 +98,29 @@ jobs:
           path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-unsigned.ipa
           if-no-files-found: error
       - name: Package and verify TrollStore IPA
-        if: matrix.ios == '16.3'
-        run: bash tooling/Scripts/package-trollstore.sh
+        run: bash workspace/Loop/Scripts/package-trollstore.sh ${{ matrix.ios }}
       - uses: actions/upload-artifact@v6
-        if: matrix.ios == '16.3'
         with:
-          name: loop-ios-16.3-trollstore
-          path: ${{ runner.temp }}/Loop-iOS-16.3-TrollStore.ipa
+          name: loop-ios-${{ matrix.ios }}-trollstore
+          path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-TrollStore.ipa
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: loop-ios-*
+          merge-multiple: true
+          path: packages
+      - name: Publish verified IPAs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(packages/*.ipa)
+          test "${#files[@]}" = 4
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}"

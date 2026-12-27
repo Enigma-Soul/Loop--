@@ -179,7 +179,7 @@ struct ManualEntryDoseView: View {
                     .multilineTextAlignment(.trailing)
                     .foregroundColor(.loopAccent)
                     .focused($bolusFieldFocused)
-                    .onChange(of: enteredBolusString) { oldValue, newValue in
+                    .onChange(of: enteredBolusString) { newValue in
                         if newValue.count > 5 {
                             enteredBolusString = String(newValue.prefix(5))
                         }

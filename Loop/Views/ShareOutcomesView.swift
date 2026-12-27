@@ -71,7 +71,7 @@ struct ShareOutcomesView: View {
                 footer: Text(String(format: NSLocalizedString("Optional. Anything that would help the developers understand these results, such as illness, travel or a change in routine. Don't include your name or contact details. %1$d of %2$d characters.", comment: "Footer for the note sent with an outcomes share (1: used)(2: limit)"), viewModel.note.count, ShareOutcomesViewModel.maxNoteLength))) {
             TextField(NSLocalizedString("Add a note", comment: "Placeholder for the note sent with an outcomes share"), text: $viewModel.note, axis: .vertical)
                 .lineLimit(3...8)
-                .onChange(of: viewModel.note) { _, note in
+                .onChange(of: viewModel.note) { note in
                     if note.count > ShareOutcomesViewModel.maxNoteLength {
                         viewModel.note = String(note.prefix(ShareOutcomesViewModel.maxNoteLength))
                     }

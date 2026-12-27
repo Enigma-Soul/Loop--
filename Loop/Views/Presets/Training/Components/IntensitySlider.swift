@@ -230,7 +230,7 @@ struct IntensityInfo: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
         }
-        .onChange(of: value) { oldValue, _ in
+        .onChange(of: value) { [oldValue = value] _ in
             lastValue = oldValue
         }
         

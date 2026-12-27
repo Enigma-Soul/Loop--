@@ -1,0 +1,241 @@
+diff --git a/LoopKit/Presets/PresetsTraining.swift b/LoopKit/Presets/PresetsTraining.swift
+index c27b17e..3d6ed41 100644
+--- a/LoopKit/Presets/PresetsTraining.swift
++++ b/LoopKit/Presets/PresetsTraining.swift
+@@ -9,13 +9,12 @@
+ import Foundation
+ import SwiftUI
+ 
+-@Observable
+-public class PresetsTrainingCompletion {
++public class PresetsTrainingCompletion: ObservableObject {
+     
+     public let allowDebugFeatures: Bool
+ 
+     /// When false, the exercise chapter is optional: training is complete without it.
+-    public var exerciseRequired: Bool
++    @Published public var exerciseRequired: Bool
+ 
+     public init(allowDebugFeatures: Bool, exerciseRequired: Bool = true) {
+         self.allowDebugFeatures = allowDebugFeatures
+@@ -35,9 +34,8 @@ public class PresetsTrainingCompletion {
+             return [PresetsTraining.Chapter: Bool](rawValue: rawValue) ?? .default
+         }
+         set {
+-            withMutation(keyPath: \.completedChapters) {
+-                UserDefaults.standard.setValue(newValue.rawValue, forKey: "completedPresetTrainingChapters")
+-            }
++            objectWillChange.send()
++            UserDefaults.standard.setValue(newValue.rawValue, forKey: "completedPresetTrainingChapters")
+         }
+     }
+     
+@@ -65,8 +63,7 @@ public class PresetsTrainingCompletion {
+     }
+ }
+ 
+-@Observable
+-public class PresetsTraining {
++public class PresetsTraining: ObservableObject {
+     public enum Chapter: CaseIterable, Hashable, Sendable, Codable {
+         case customizingPresets
+         case illness
+@@ -322,13 +319,13 @@ public class PresetsTraining {
+         }
+     }
+ 
+-    public var navigationPath: [Step]
++    @Published public var navigationPath: [Step]
+     
+     public var currentStep: Step {
+         navigationPath.last ?? startingAt.firstStep
+     }
+     
+-    public private(set) var startingAt: Chapter = .customizingPresets
++    @Published public private(set) var startingAt: Chapter = .customizingPresets
+     
+     public enum TrainingCompletionConfiguration {
+         case trainingCompletion(PresetsTrainingCompletion)
+diff --git a/LoopKitUI/CarbKit/CarbQuantityRow.swift b/LoopKitUI/CarbKit/CarbQuantityRow.swift
+index d25625f..8fc5054 100644
+--- a/LoopKitUI/CarbKit/CarbQuantityRow.swift
++++ b/LoopKitUI/CarbKit/CarbQuantityRow.swift
+@@ -56,10 +56,10 @@ public struct CarbQuantityRow: View {
+             carbUnitsLabel
+         }
+         .accessibilityElement(children: .combine)
+-        .onChange(of: carbInput) { _, newValue in
++        .onChange(of: carbInput) { newValue in
+             updateQuantity(with: newValue)
+         }
+-        .onChange(of: quantity) { _, newQuantity in
++        .onChange(of: quantity) { newQuantity in
+             updateCarbInput(with: newQuantity)
+         }
+         .onAppear {
+diff --git a/LoopKitUI/ViewModels/TherapySettingsViewModel.swift b/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
+index 1480bd4..407622c 100644
+--- a/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
++++ b/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
+@@ -24,18 +24,17 @@ public extension TherapySettingsViewModelDelegate {
+     func validateTherapySettingsEdit(from therapySettings: TherapySettings) throws {}
+ }
+ 
+-@Observable
+-public class TherapySettingsViewModel {
++public class TherapySettingsViewModel: ObservableObject {
+     
+-    public var therapySettings: TherapySettings
++    @Published public var therapySettings: TherapySettings
+ 
+     /// Why the last change was not saved, until the settings screen shows it.
+-    public var saveError: Error?
++    @Published public var saveError: Error?
+     
+-    @ObservationIgnored private let initialTherapySettings: TherapySettings
+-    @ObservationIgnored public var prescription: Prescription?
++    private let initialTherapySettings: TherapySettings
++    public var prescription: Prescription?
+ 
+-    @ObservationIgnored private weak var delegate: TherapySettingsViewModelDelegate?
++    private weak var delegate: TherapySettingsViewModelDelegate?
+     
+     public init(therapySettings: TherapySettings,
+                 pumpSupportedIncrements: (() -> PumpSupportedIncrements?)? = nil,
+diff --git a/LoopKitUI/Views/LoopCircleView.swift b/LoopKitUI/Views/LoopCircleView.swift
+index 353162e..c70e462 100644
+--- a/LoopKitUI/Views/LoopCircleView.swift
++++ b/LoopKitUI/Views/LoopCircleView.swift
+@@ -34,7 +34,7 @@ public struct LoopCircleView: View {
+     public var body: some View {
+         Circle()
+             .trim(from: closedLoop ? 0 : 0.25, to: 1)
+-            .stroke(loopColor, lineWidth: 8)
++            .stroke(style: StrokeStyle(lineWidth: 8)).fill(loopColor)
+             .rotationEffect(Angle(degrees: closedLoop ? -90 : -135))
+             .scaleEffect(isPulsing ? 0.75 : 1)
+             .frame(width: 36, height: 36)
+@@ -44,7 +44,7 @@ public struct LoopCircleView: View {
+             .onAppear {
+                 isPulsing = shouldPulse
+             }
+-            .onChange(of: shouldPulse) { _, newValue in
++            .onChange(of: shouldPulse) { newValue in
+                 isPulsing = newValue
+             }
+     }
+diff --git a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift b/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
+index f17416a..e045298 100644
+--- a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
++++ b/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
+@@ -107,10 +107,10 @@ public struct DurationPickerView: View {
+         }
+         .frame(height: 216)
+         .padding(.horizontal)
+-        .onChange(of: hours.wrappedValue) { _, _ in
++        .onChange(of: hours.wrappedValue) { _ in
+             enforceConstraints()
+         }
+-        .onChange(of: minutes.wrappedValue) { _, _ in
++        .onChange(of: minutes.wrappedValue) { _ in
+             enforceConstraints()
+         }
+     }
+diff --git a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
+index c969020..515a9d6 100644
+--- a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
++++ b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
+@@ -246,7 +246,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+             .disabled(!allowSave)
+             .buttonStyle(ActionButtonStyle(.primary))
+         }
+-        .onChange(of: selectedRepeatOption, { oldValue, newValue in
++        .onChange(of: selectedRepeatOption, perform: { [oldValue = selectedRepeatOption] newValue in
+             if newValue == .weekly {
+                 assignRepeatDays()
+             }
+@@ -254,7 +254,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                 preset.repeatOptions = .none
+             }
+         })
+-        .onChange(of: preset.startDate, { oldValue, newValue in
++        .onChange(of: preset.startDate, perform: { [oldValue = preset.startDate] newValue in
+             if newValue != nil {
+                 assignRepeatDays()
+             }
+diff --git a/LoopKitUI/Views/Presets/EditPresetView.swift b/LoopKitUI/Views/Presets/EditPresetView.swift
+index 4cf8181..f45cc00 100644
+--- a/LoopKitUI/Views/Presets/EditPresetView.swift
++++ b/LoopKitUI/Views/Presets/EditPresetView.swift
+@@ -242,12 +242,12 @@ public struct EditPresetView: View {
+                     )
+                 }
+             }
+-            .onChange(of: preset.scheduleStartDate, { _, newValue in
++            .onChange(of: preset.scheduleStartDate, perform: { newValue in
+                 if newValue != nil && preset.repeatOptions != .none {
+                     assignRepeatDays()
+                 }
+             })
+-            .onChange(of: preset) { _, _ in
++            .onChange(of: preset) { _ in
+                 do {
+                     try onSave(preset)
+                 } catch {
+diff --git a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift b/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift
+index f727223..1251d8c 100644
+--- a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift	
++++ b/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift	
+@@ -87,7 +87,7 @@ struct ScheduledProfileSwitchEditor: View {
+                     .accessibilityIdentifier("button_SaveScheduledSwitch")
+             }
+         }
+-        .onChange(of: entry) {
++        .onChange(of: entry) { _ in
+             errorMessage = nil
+         }
+     }
+diff --git a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift
+index 1a0165e..3fd7dcc 100644
+--- a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
++++ b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
+@@ -33,7 +33,7 @@ struct TherapyProfileView: View {
+     let profileName: String
+ 
+     @StateObject private var editingDelegate: TherapyProfileEditingDelegate
+-    @State private var therapySettingsViewModel: TherapySettingsViewModel
++    @StateObject private var therapySettingsViewModel: TherapySettingsViewModel
+     @State private var alert: ProfileAlert?
+     @State private var isRenamingProfile = false
+     @State private var isWorking = false
+@@ -43,7 +43,7 @@ struct TherapyProfileView: View {
+         self.profileName = profileName
+         let editingDelegate = TherapyProfileEditingDelegate(viewModel: viewModel, profileName: profileName)
+         _editingDelegate = StateObject(wrappedValue: editingDelegate)
+-        _therapySettingsViewModel = State(initialValue: viewModel.therapySettingsViewModel(forProfileNamed: profileName, editingDelegate: editingDelegate))
++        _therapySettingsViewModel = StateObject(wrappedValue: viewModel.therapySettingsViewModel(forProfileNamed: profileName, editingDelegate: editingDelegate))
+     }
+ 
+     private var profile: TherapyProfile? {
+@@ -153,7 +153,7 @@ struct TherapyProfileView: View {
+         .onDisappear {
+             editingDelegate.isScreenVisible = false
+         }
+-        .onChange(of: alert) {
++        .onChange(of: alert) { _ in
+             editingDelegate.isShowingAlert = alert != nil
+         }
+         .onReceive(editingDelegate.$errorToPresent) { message in
+diff --git a/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift b/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift
+index c07c792..716159b 100644
+--- a/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift	
++++ b/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift	
+@@ -29,7 +29,7 @@ public struct TherapySettingsView: View {
+ 
+     private let mode: SettingsPresentationMode
+ 
+-    @State var viewModel: TherapySettingsViewModel
++    @ObservedObject var viewModel: TherapySettingsViewModel
+         
+     private let actionButton: ActionButton?
+ 

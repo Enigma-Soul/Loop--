@@ -3,7 +3,7 @@ set -euo pipefail
 
 stage=$(mktemp -d "$RUNNER_TEMP/trollstore.XXXXXX")
 app="$stage/Payload/Loop.app"
-ipa="$RUNNER_TEMP/Loop-iOS-16.3-TrollStore.ipa"
+ipa="$RUNNER_TEMP/Loop-iOS-${1:?}-TrollStore.ipa"
 ditto "$RUNNER_TEMP/ipa/Payload" "$stage/Payload"
 bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 group="group.${bundle}Group"
@@ -54,15 +54,12 @@ PY
 }
 
 watch="$app/Watch/WatchApp.app"
-sign_target "$watch/PlugIns/WatchApp Extension.appex" "WatchApp Extension/WatchApp Extension.entitlements"
-sign_target "$watch" ""
-for name in "Loop Intent Extension" "Loop Status Extension"; do
-    sign_target "$app/PlugIns/$name.appex" "$name/$name.entitlements"
-done
+sign_target "$watch" "WatchApp Extension/WatchApp Extension.entitlements"
+sign_target "$app/PlugIns/Loop Intent Extension.appex" "Loop Intent Extension/Loop Intent Extension.entitlements"
 sign_target "$app/PlugIns/Loop Widget Extension.appex" "Loop Widget Extension/Bootstrap/LoopWidgetExtension.entitlements"
 sign_target "$app" "Loop/Loop.entitlements"
 codesign --verify --deep "$app"
-python3 tooling/Scripts/check-ios-deployment.py "$app" 16.3
+python3 workspace/Loop/Scripts/check-ios-deployment.py "$app" "$1"
 dwarfdump --uuid "$app/Loop" >> "$GITHUB_STEP_SUMMARY"
 ditto -c -k --norsrc --keepParent "$stage/Payload" "$ipa"
 unzip -tq "$ipa"

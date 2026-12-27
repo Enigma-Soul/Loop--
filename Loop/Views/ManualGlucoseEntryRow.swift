@@ -39,14 +39,14 @@ struct ManualGlucoseEntryRow: View {
                     maxLength: 4,
                     doneButtonColor: .loopAccent
                 )
-                .onChange(of: valueText) {
+                .onChange(of: valueText) { _ in
                     if let manualGlucoseValue = displayGlucosePreference.formatter.numberFormatter.number(from: valueText)?.doubleValue {
                         quantity = LoopQuantity(unit: displayGlucosePreference.unit, doubleValue: manualGlucoseValue)
                     } else {
                         quantity = nil
                     }
                 }
-                .onChange(of: displayGlucosePreference.unit) {
+                .onChange(of: displayGlucosePreference.unit) { _ in
                     unitsChanged()
                 }
                 .accessibilityIdentifier("textField_FingerstickGlucose")

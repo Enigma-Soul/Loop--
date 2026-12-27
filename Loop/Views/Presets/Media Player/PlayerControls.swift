@@ -254,14 +254,14 @@ struct PlayerControls: View {
             try? AVAudioSession.sharedInstance().setActive(true)
             totalTime = player.duration
         }
-        .onChange(of: isPaused) { _, newValue in
+        .onChange(of: isPaused) { newValue in
             if isPaused {
                 player.pause()
             } else {
                 player.play()
             }
         }
-        .onChange(of: playbackSpeed) { _, newValue in
+        .onChange(of: playbackSpeed) { newValue in
             player.rate = Float(newValue)
         }
         .onReceive(Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()) { _ in
