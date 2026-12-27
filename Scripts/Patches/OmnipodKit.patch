@@ -1,6 +1,72 @@
+diff --git a/OmnipodKit/PumpManagerUI/ViewControllers/OmniUICoordinator.swift b/OmnipodKit/PumpManagerUI/ViewControllers/OmniUICoordinator.swift
+index 28c8a60..2feed03 100644
+--- a/OmnipodKit/PumpManagerUI/ViewControllers/OmniUICoordinator.swift
++++ b/OmnipodKit/PumpManagerUI/ViewControllers/OmniUICoordinator.swift
+@@ -551,10 +551,17 @@ class OmniUICoordinator: UINavigationController, PumpManagerOnboarding, Completi
+     private func applyCustomTraits(to viewController: UIViewController) {
+         // Select height reduced layouts on iPhone SE and iPod Touch,
+         // and select regular width layouts on larger screens, for list rendering styles
+-        if UIScreen.main.bounds.height <= 640 {
+-            viewController.traitOverrides.verticalSizeClass = .compact
++        let compact = UIScreen.main.bounds.height <= 640
++        if #available(iOS 17.0, *) {
++            if compact {
++                viewController.traitOverrides.verticalSizeClass = .compact
++            } else {
++                viewController.traitOverrides.horizontalSizeClass = .regular
++            }
+         } else {
+-            viewController.traitOverrides.horizontalSizeClass = .regular
++            let traits = compact ? UITraitCollection(verticalSizeClass: .compact)
++                                 : UITraitCollection(horizontalSizeClass: .regular)
++            setOverrideTraitCollection(traits, forChild: viewController)
+         }
+     }
+ 
+diff --git a/OmnipodKit/PumpManagerUI/Views/CheckInsertedCannulaView.swift b/OmnipodKit/PumpManagerUI/Views/CheckInsertedCannulaView.swift
+index 5b89ccf..7c07243 100644
+--- a/OmnipodKit/PumpManagerUI/Views/CheckInsertedCannulaView.swift
++++ b/OmnipodKit/PumpManagerUI/Views/CheckInsertedCannulaView.swift
+@@ -48,7 +48,7 @@ struct CheckInsertedCannulaView: View {
+                              .imageScale(.large)
+                      }
+                      .toggleStyle(FlashlightToggleStyle())
+-                     .onChange(of: flashlightOn) { _, v in
++                     .onChange(of: flashlightOn) { v in
+                          setFlashlightState(state: v)
+                      }
+                  }
+diff --git a/OmnipodKit/PumpManagerUI/Views/ExpirationReminderSetupView.swift b/OmnipodKit/PumpManagerUI/Views/ExpirationReminderSetupView.swift
+index 7cafe35..70de0fa 100644
+--- a/OmnipodKit/PumpManagerUI/Views/ExpirationReminderSetupView.swift
++++ b/OmnipodKit/PumpManagerUI/Views/ExpirationReminderSetupView.swift
+@@ -24,7 +24,7 @@ struct ExpirationReminderSetupView: View {
+                 Text(LocalizedString("You will be notified in advance of Pod expiration.\n\nScroll to set the number of hours advance notice you would like to have.", comment: "Description text on ExpirationReminderSetupView")).fixedSize(horizontal: false, vertical: true)
+                 Divider()
+                 ExpirationReminderPickerView(expirationReminderDefault: $expirationReminderDefault, collapsible: false, showingHourPicker: true)
+-                    .onChange(of: expirationReminderDefault) { _, value in
++                    .onChange(of: expirationReminderDefault) { value in
+                         valueChanged?(value)
+                     }
+             }
+diff --git a/OmnipodKit/PumpManagerUI/Views/LowReservoirView.swift b/OmnipodKit/PumpManagerUI/Views/LowReservoirView.swift
+index 8978224..fbc8f22 100644
+--- a/OmnipodKit/PumpManagerUI/Views/LowReservoirView.swift
++++ b/OmnipodKit/PumpManagerUI/Views/LowReservoirView.swift
+@@ -139,7 +139,7 @@ struct LowReservoirView: View {
+                 Text(formatLowReservoirAlertValue(value))
+             }
+         }.pickerStyle(WheelPickerStyle())
+-        .onChange(of: selectedValue) { _, value in
++        .onChange(of: selectedValue) { value in
+             valueUpdated?(value)
+         }
+     }
+diff --git a/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift b/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift
+index fc425d1..4cd3014 100644
 --- a/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift
 +++ b/OmnipodKit/PumpManagerUI/Views/OmniSettingsView.swift
-@@ -739,7 +739,7 @@
+@@ -726,7 +726,7 @@ struct OmniSettingsView: View  {
          .onDisappear {
              rileyLinkListDataSource.isScanningEnabled = false
          }
@@ -9,9 +75,11 @@
              rileyLinkListDataSource.isScanningEnabled = (newValue == .rileyLink)
          }
          .alert(isPresented: $viewModel.alertIsPresented, content: { alert(for: viewModel.activeAlert!) })
+diff --git a/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift b/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift
+index 49c3d5e..1b3c19e 100644
 --- a/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift
 +++ b/OmnipodKit/PumpManagerUI/Views/SilencePodSelectionView.swift
-@@ -123,7 +123,7 @@
+@@ -123,7 +123,7 @@ struct SilencePodSelectionView: View {
              .padding(self.horizontalSizeClass == .regular ? .bottom : [])
              .background(Color(UIColor.secondarySystemGroupedBackground).shadow(radius: 5))
          }
@@ -20,7 +88,7 @@
              /// Clear endTimeValue on any change of preference for hopefully a more consistent UX experience
              endTimeValue = nil
          }
-@@ -301,7 +301,7 @@
+@@ -301,7 +301,7 @@ struct OptionalDatePicker: View {
                  )
                  .labelsHidden()
                  .monospacedDigit()
@@ -29,7 +97,7 @@
                      applyRollingChange(newValue)
                  }
              }
-@@ -316,6 +316,6 @@
+@@ -316,7 +316,7 @@ struct OptionalDatePicker: View {
                  .buttonStyle(.plain)
              }
          }
@@ -37,3 +105,4 @@
 +        .onChange(of: selection) { newValue in
              syncFromBinding(newValue)
          }
+ 
