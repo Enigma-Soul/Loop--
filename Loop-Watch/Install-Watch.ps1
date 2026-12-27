@@ -1,7 +1,6 @@
 #requires -Version 7.0
 param(
     [string]$Apk = "$PSScriptRoot/app/build/outputs/apk/debug/app-debug.apk",
-
     [string]$Credentials,
     [string]$Serial,
     [string]$Adb = 'adb'
@@ -10,10 +9,12 @@ $ErrorActionPreference = 'Stop'
 $package = 'org.loopremote.watch'
 $device = @()
 if ($Serial) { $device = @('-s', $Serial) }
-$Endpoint = $env:LOOP_WATCH_ENDPOINT
-if (!$Endpoint) {
-    $Endpoint = [Environment]::GetEnvironmentVariable('LOOP_WATCH_ENDPOINT', 'User')
+function Get-WatchSetting([string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ($value) { return $value }
+    return [Environment]::GetEnvironmentVariable($Name, 'User')
 }
+$Endpoint = Get-WatchSetting 'LOOP_WATCH_ENDPOINT'
 if ($Endpoint -cnotmatch '^https://[^/?#@\s\\]+/?$' -or
     ![Uri]::IsWellFormedUriString($Endpoint, [UriKind]::Absolute)) {
     throw 'Set LOOP_WATCH_ENDPOINT to a trusted HTTPS origin before installing.'
@@ -25,8 +26,9 @@ if (!(Test-Path -LiteralPath $Apk -PathType Leaf)) { throw 'Watch APK not found'
 $token = if ($Credentials) {
     (Get-Content -LiteralPath $Credentials -Raw | ConvertFrom-Json).watch.token
 } else {
-    Read-Host 'Watch token' -MaskInput
+    Get-WatchSetting 'LOOP_WATCH_TOKEN'
 }
+if (!$Credentials -and !$token) { $token = Read-Host 'Watch token' -MaskInput }
 if ($token -cnotmatch '^[A-Za-z0-9_-]{32,256}$') { throw 'Invalid watch token' }
 $config = @{endpoint = $Endpoint; simulator = $token} | ConvertTo-Json -Compress
 

@@ -158,11 +158,11 @@ class MainActivity : Activity() {
         screen(Page.SETTINGS, "设置")
         row("服务设置") { configure() }
         row("蓝牙设备") { devices() }
-        row("返回首页") { home() }
         row("停止后台") {
             stopService(Intent(this, LinkService::class.java))
             finish()
         }
+        row("返回首页") { home() }
     }
 
     private fun devices() {
