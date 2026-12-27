@@ -1,6 +1,6 @@
 # Loop Server
 
-Loop Server 是一个 Python HTTPS 服务，用于接收和回送台架测试探针。它还提供独立运行的 Nightscout 桥接服务，可将标准化读数持久化排队后写入 Nightscout。
+Loop Server 是一个 Python WSS 和 HTTPS 服务，用于接收和回送台架测试探针。它还提供独立运行的 Nightscout 桥接服务，可将标准化读数持久化排队后写入 Nightscout。
 
 ## 本地启动
 
@@ -24,6 +24,24 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 ```
 
 客户端发送 `Authorization: Bearer <token>`。删除凭据条目即可撤销令牌。
+
+## WSS 实时通道
+
+使用单进程运行。把 `deploy/loop-upgrade.conf` 放在 Nginx 的 `http` 作用域，`deploy/loop-server.conf` 放在目标 HTTPS 站点的 `server` 作用域。调整上游证书路径，执行 `nginx -t` 后重新加载。Nightscout 继续使用原有 HTTPS 路由。
+
+握手时发送 Bearer 请求头，每帧为不超过 4096 字节的 JSON 文本。手表 ID 从手表令牌解析，控制端的订阅路径需指定相同 ID。
+
+| 客户端 | 路径 | 角色 |
+| --- | --- | --- |
+| Watch | `/v1/sim/ws/watch` | `sim-watch` |
+| iOS | `/v1/sim/ws/control/{watch_id}` | `sim-control` |
+
+- 手表在状态变化时立即发送 `{"type":"link","state":"connected"}` 或 `disconnected`，每 15 秒重报。
+- 控制端订阅时收到首帧，状态变化时立即推送。快照包含 `type=link`、`state` 和可选的 `age`（秒）。最后一个手表连接断开、45 秒未上报或服务重启后状态为 `unknown`。
+- 台架控制客户端可发送 `{"type":"probe","probe":{"probe_id":"demo-1","ttl_seconds":60}}`。服务端向手表推送 `{"type":"probe","probe_id":"demo-1"}`。手表回复 `{"type":"receipt","probe_id":"demo-1"}`，收到 `confirmed` 或 `error`。未过期且未确认的探针在重连时补发。用 `{"type":"status","probe_id":"demo-1"}` 查询结果。
+- 探针仅验证网络通信。连接状态只反映手表发现的 GATT 服务，无法判断泵状态或给药结果。
+
+## 兼容旧客户端的 HTTPS 接口
 
 | 接口 | 角色 | 用途 |
 | --- | --- | --- |
