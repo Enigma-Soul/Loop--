@@ -32,7 +32,24 @@ jobs:
       - name: Build debug APK
         working-directory: Loop-Watch
         run: gradle --no-daemon :app:assembleDebug
+      - name: Sign watch updates with the persistent debug key
+        if: github.event_name == 'push' && github.ref == 'refs/heads/loop-watch'
+        env:
+          WATCH_KEY: ${{ secrets.LOOP_WATCH_DEBUG_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/watch.jks"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "${WATCH_KEY:?Missing watch keystore}" | base64 --decode > "$key"
+          unset WATCH_KEY
+          signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          apk=Loop-Watch/app/build/outputs/apk/debug/app-debug.apk
+          "$signer" sign --ks "$key" --ks-pass pass:android --ks-key-alias androiddebugkey "$apk"
+          "$signer" verify --print-certs "$apk" | tee "$RUNNER_TEMP/watch-cert.txt"
+          grep -Fiq 'certificate SHA-256 digest: b8947a268df9de9d6735068ca149cdeb28b940dd9beef884d47425b772ba0dba' "$RUNNER_TEMP/watch-cert.txt"
       - uses: actions/upload-artifact@v6
+        if: github.event_name == 'push'
         with:
           name: loop-watch-debug
           path: |
