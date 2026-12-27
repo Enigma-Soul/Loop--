@@ -1,5 +1,6 @@
 package org.loopremote.watch
 
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeUnit
 
 internal class WatchStream(
     private val ready: () -> Boolean,
+    private val task: (String) -> Unit,
     private val status: (String) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -21,6 +23,7 @@ internal class WatchStream(
 
     fun start(target: Connection) {
         stop()
+        task("等待连接")
         delay = 1000L
         connect(target)
     }
@@ -29,13 +32,16 @@ internal class WatchStream(
         val url = target.endpoint.trimEnd('/').replaceFirst("https://", "wss://")
         val request = Request.Builder().url("$url/v1/sim/ws/watch")
             .header("Authorization", "Bearer ${target.simulator}").build()
+        val started = SystemClock.elapsedRealtime()
+        val pending = mutableMapOf<String, Long>()
         status("正在连接 WSS")
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 main.post {
                     if (socket !== webSocket) return@post
                     delay = 1000L
-                    status("WSS 已连接")
+                    status("已连接 · 握手 ${SystemClock.elapsedRealtime() - started} ms")
+                    task("等待探针")
                     report()
                 }
             }
@@ -49,10 +55,15 @@ internal class WatchStream(
                             val id = frame.optString("probe_id")
                             if (!idPattern.matches(id)) return@post
                             // 仅回送合成探针编号，不访问蓝牙。
+                            pending[id] = SystemClock.elapsedRealtime()
+                            task("正在回送探针")
                             webSocket.send(JSONObject().put("type", "receipt").put("probe_id", id).toString())
                         }
-                        "confirmed" -> status("WSS 已连接 · 模拟回执已确认")
-                        "error" -> status("WSS 已连接 · 模拟探针未确认")
+                        "confirmed" -> {
+                            val sent = pending.remove(frame.optString("probe_id")) ?: return@post
+                            task("探针已确认 · 往返 ${SystemClock.elapsedRealtime() - sent} ms")
+                        }
+                        "error" -> task("探针未确认")
                     }
                 }
             }
@@ -70,6 +81,7 @@ internal class WatchStream(
                 main.post {
                     if (socket !== failed) return@post
                     socket = null
+                    task("暂停")
                     main.removeCallbacks(heartbeat)
                     if (denied) {
                         status("WSS 未获授权，请检查令牌")
