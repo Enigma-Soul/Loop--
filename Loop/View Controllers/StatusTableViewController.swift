@@ -1226,7 +1226,7 @@ final class StatusTableViewController: LoopChartsTableViewController {
             case ..<6:
                 footerText = lastBolusLabel + lastBolusValue + exactTime
             case 6..<12:
-                footerText = lastBolusLabel + lastBolusValue.foregroundStyle(.secondary) + icon + roundedTime
+                footerText = lastBolusLabel + lastBolusValue.foregroundColor(.secondary) + icon + roundedTime
             default:
                 footerText = lastBolusLabel + icon + roundedTime
             }

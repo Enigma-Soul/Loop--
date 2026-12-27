@@ -15,6 +15,13 @@ public class InsulinSuspendedTableViewCell: UITableViewCell {
     @IBOutlet weak var label: UILabel!
     @IBOutlet weak var tapToResumeLabel: UILabel!
     
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #unavailable(iOS 17), traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateBorderColor()
+        }
+    }
+
     override public func awakeFromNib() {
         super.awakeFromNib()
 
@@ -23,8 +30,10 @@ public class InsulinSuspendedTableViewCell: UITableViewCell {
         paddedView.layer.borderWidth = 1
 
         updateBorderColor()
-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
-            cell.updateBorderColor()
+        if #available(iOS 17, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
+                cell.updateBorderColor()
+            }
         }
     }
 

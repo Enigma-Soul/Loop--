@@ -333,6 +333,19 @@ index 353162e..c70e462 100644
                  isPulsing = newValue
              }
      }
+diff --git a/LoopKitUI/Views/Presets/Components/CardSection.swift b/LoopKitUI/Views/Presets/Components/CardSection.swift
+index 9458ee9..7355847 100644
+--- a/LoopKitUI/Views/Presets/Components/CardSection.swift
++++ b/LoopKitUI/Views/Presets/Components/CardSection.swift
+@@ -58,7 +58,7 @@ public struct CardSection<Content: View, Header: View, Footer: View>: View {
+             .padding(.vertical, 12)
+             .background(RoundedRectangle(cornerRadius: 10)
+                 .fill(Color(UIColor.tertiarySystemBackground))
+-                .stroke(borderColor, lineWidth: borderColor == .clear ? 0 : 1)
++                .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderColor, lineWidth: borderColor == .clear ? 0 : 1))
+                 .frame(maxWidth: .infinity))
+             if let footer = footer {
+                 footer
 diff --git a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift b/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
 index f17416a..e045298 100644
 --- a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
@@ -350,10 +363,98 @@ index f17416a..e045298 100644
              enforceConstraints()
          }
      }
+diff --git a/LoopKitUI/Views/Presets/Components/InsetContent.swift b/LoopKitUI/Views/Presets/Components/InsetContent.swift
+index b1dde12..b84bd11 100644
+--- a/LoopKitUI/Views/Presets/Components/InsetContent.swift
++++ b/LoopKitUI/Views/Presets/Components/InsetContent.swift
+@@ -30,7 +30,7 @@ public struct InsetContent<Content: View>: View {
+         .padding(padding)
+         .background(
+             RoundedRectangle(cornerRadius: 10)
+-                .strokeBorder(Color.gray.quinary, lineWidth: 1)
++                .strokeBorder(Color.gray.opacity(0.2), lineWidth: 1)
+         )
+     }
+ }
+diff --git a/LoopKitUI/Views/Presets/Components/PresetCard.swift b/LoopKitUI/Views/Presets/Components/PresetCard.swift
+index c56fecd..214e11f 100644
+--- a/LoopKitUI/Views/Presets/Components/PresetCard.swift
++++ b/LoopKitUI/Views/Presets/Components/PresetCard.swift
+@@ -144,7 +144,7 @@ public struct PresetCard: View {
+         .padding(10)
+         .background(RoundedRectangle(cornerRadius: 8)
+             .fill(Color(UIColor.tertiarySystemBackground))
+-            .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
++            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
+             .frame(maxWidth: .infinity))
+         .opacity(isEnabled ? 1 : 0.6)
+     }
+diff --git a/LoopKitUI/Views/Presets/Components/PresetStatsView.swift b/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
+index 5dd68c1..99b3c19 100644
+--- a/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
++++ b/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
+@@ -73,7 +73,7 @@ public struct PresetStatsView: View {
+                 Group { Text(percent).bold() + Text(" of scheduled") }
+                     .font(.subheadline)
+                     .accessibilitySortPriority(1)
+-                    .foregroundStyle(color)
++                    .foregroundColor(color)
+             }
+         }
+         .accessibilityElement(children: .contain)
+@@ -102,12 +102,12 @@ public struct PresetStatsView: View {
+         let upperColor = guardrail?.color(for: target.upperBound, guidanceColors: colorPalette.guidanceColors) ?? .primary
+ 
+         let units = Text(" \(displayGlucosePreference.unit.localizedUnitString(in: .medium) ?? displayGlucosePreference.unit.unitString)")
+-            .foregroundStyle(upperColor)
++            .foregroundColor(upperColor)
+         let lower = Text(displayGlucosePreference.format(target.lowerBound, includeUnit: false))
+-            .foregroundStyle(lowerColor)
++            .foregroundColor(lowerColor)
+             .bold()
+         let upper = Text(displayGlucosePreference.format(target.upperBound, includeUnit: false))
+-            .foregroundStyle(upperColor)
++            .foregroundColor(upperColor)
+             .bold()
+         let warningSymbol = Text("\(Image(systemName: "exclamationmark.triangle.fill"))")
+ 
+@@ -137,11 +137,11 @@ public struct PresetStatsView: View {
+             case (.withinRecommendedRange, .withinRecommendedRange):
+                 lower + Text(" - ") + upper + units
+             case (.withinRecommendedRange, .outsideRecommendedRange):
+-                lower + Text(" - ") + warningSymbol.foregroundStyle(upperColor) + upper + units
++                lower + Text(" - ") + warningSymbol.foregroundColor(upperColor) + upper + units
+             case (.outsideRecommendedRange, .outsideRecommendedRange):
+-                warningSymbol.foregroundStyle(lowerColor) + lower + Text("-").foregroundStyle(lowerColor) + warningSymbol.foregroundStyle(upperColor) + upper + units
++                warningSymbol.foregroundColor(lowerColor) + lower + Text("-").foregroundColor(lowerColor) + warningSymbol.foregroundColor(upperColor) + upper + units
+             case (.outsideRecommendedRange, .withinRecommendedRange):
+-                warningSymbol.foregroundStyle(lowerColor) + lower + Text("-") + upper + units
++                warningSymbol.foregroundColor(lowerColor) + lower + Text("-") + upper + units
+             }
+         }.accessibilityIdentifier(accessibilityId)
+     }
 diff --git a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
-index c969020..515a9d6 100644
+index c969020..8efc0b9 100644
 --- a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
 +++ b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
+@@ -112,7 +112,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                                 Image(systemName: "chevron.right")
+                             } else {
+                                 Text("Required")
+-                                    .foregroundStyle(.placeholder)
++                                    .foregroundColor(Color(UIColor.placeholderText))
+                             }
+                         }
+                         .foregroundColor(.secondary)
+@@ -225,7 +225,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                                             preset.repeatOptions = newValue.union(requiredRepeatOption ?? .none)
+                                         }))
+                                     .cornerRadius(12)
+-                                    .presentationCompactAdaptation(.popover)
++                                    .presetPopover()
+                                 }
+                             }
+                         }
 @@ -246,7 +246,7 @@ struct CreatePresetNameAndScheduledEdit: View {
              .disabled(!allowSave)
              .buttonStyle(ActionButtonStyle(.primary))
@@ -373,9 +474,18 @@ index c969020..515a9d6 100644
                  assignRepeatDays()
              }
 diff --git a/LoopKitUI/Views/Presets/EditPresetView.swift b/LoopKitUI/Views/Presets/EditPresetView.swift
-index 4cf8181..f45cc00 100644
+index 4cf8181..ae78e09 100644
 --- a/LoopKitUI/Views/Presets/EditPresetView.swift
 +++ b/LoopKitUI/Views/Presets/EditPresetView.swift
+@@ -97,7 +97,7 @@ public struct EditPresetView: View {
+                     VStack(alignment: .leading, spacing: 4) {
+                         Group {
+                             Text(Image(systemName: "info.circle"))
+-                                .foregroundStyle(Color.accentColor) +
++                                .foregroundColor(Color.accentColor) +
+                             Text(" Extra Training Needed")
+                         }
+                         .font(.callout.weight(.semibold))
 @@ -242,12 +242,12 @@ public struct EditPresetView: View {
                      )
                  }
@@ -391,6 +501,55 @@ index 4cf8181..f45cc00 100644
                  do {
                      try onSave(preset)
                  } catch {
+@@ -444,7 +444,7 @@ public struct EditPresetView: View {
+                                     preset.repeatOptions = newValue.union(requiredRepeatOption ?? .none)
+                                 }))
+                             .cornerRadius(12)
+-                            .presentationCompactAdaptation(.popover)
++                            .presetPopover()
+                         }
+                     }
+                     .id("selectedDays") // Assign an ID for scrolling
+@@ -534,3 +534,13 @@ public struct EditPresetView: View {
+         }
+     }
+ }
++
++extension View {
++    @ViewBuilder func presetPopover() -> some View {
++        if #available(iOS 16.4, *) {
++            presentationCompactAdaptation(.popover)
++        } else {
++            self
++        }
++    }
++}
+diff --git a/LoopKitUI/Views/SegmentedGaugeBarView.swift b/LoopKitUI/Views/SegmentedGaugeBarView.swift
+index 2402be0..acee176 100644
+--- a/LoopKitUI/Views/SegmentedGaugeBarView.swift
++++ b/LoopKitUI/Views/SegmentedGaugeBarView.swift
+@@ -102,10 +102,19 @@ public class SegmentedGaugeBarView: UIView {
+         updateColors()
+     }
+ 
++    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        if #unavailable(iOS 17), traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
++            updateColors()
++        }
++    }
++
+     private func setUp() {
+         setupPanGestureRecognizer()
+-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: SegmentedGaugeBarView, _: UITraitCollection) in
+-            view.updateColors()
++        if #available(iOS 17, *) {
++            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: SegmentedGaugeBarView, _: UITraitCollection) in
++                view.updateColors()
++            }
+         }
+     }
+ 
 diff --git a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift b/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift
 index f727223..1251d8c 100644
 --- a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift	

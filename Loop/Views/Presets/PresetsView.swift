@@ -213,7 +213,7 @@ struct PresetsView: View {
                         .foregroundStyle(.primary)
                         .background(RoundedRectangle(cornerRadius: 8)
                             .fill(Color(UIColor.tertiarySystemBackground))
-                            .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                             .frame(maxWidth: .infinity))
                         
                         if trainingCompletion.isComplete {
@@ -236,7 +236,7 @@ struct PresetsView: View {
                             .foregroundStyle(.primary)
                             .background(RoundedRectangle(cornerRadius: 8)
                                 .fill(Color(UIColor.tertiarySystemBackground))
-                                .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                                 .frame(maxWidth: .infinity))
                         }
                     }
@@ -376,7 +376,7 @@ struct PresetsView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 8)
                 .fill(Color(UIColor.tertiarySystemBackground))
-                .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                 .frame(maxWidth: .infinity))
             .accessibilityIdentifier("toggle_ShowActivityPresets")
 

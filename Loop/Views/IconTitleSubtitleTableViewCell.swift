@@ -29,6 +29,13 @@ class IconTitleSubtitleTableViewCell: UITableViewCell {
 
     private lazy var gradient = CAGradientLayer()
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #unavailable(iOS 17), traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateColors()
+        }
+    }
+
     override func awakeFromNib() {
         super.awakeFromNib()
 
@@ -36,8 +43,10 @@ class IconTitleSubtitleTableViewCell: UITableViewCell {
         backgroundView?.layer.insertSublayer(gradient, at: 0)
 
         updateColors()
-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
-            cell.updateColors()
+        if #available(iOS 17, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
+                cell.updateColors()
+            }
         }
     }
 

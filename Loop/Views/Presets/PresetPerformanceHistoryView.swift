@@ -208,13 +208,13 @@ struct PresetPerformanceHistoryView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             if let startingGlucose = performanceData.startingGlucose {
                                 LabeledContent("Starting Glucose") {
-                                    Group { Text(displayGlucosePreference.format(startingGlucose, includeUnit: false)).fontWeight(.semibold).foregroundStyle(.primary) + Text(" ") + Text(displayGlucosePreference.unit.localizedShortUnitString).foregroundStyle(.secondary) }.contentTransition(.numericText())
+                                    Group { Text(displayGlucosePreference.format(startingGlucose, includeUnit: false)).fontWeight(.semibold).foregroundColor(.primary) + Text(" ") + Text(displayGlucosePreference.unit.localizedShortUnitString).foregroundColor(.secondary) }.contentTransition(.numericText())
                                 }
                             }
                                 
                             if let averageGlucose = performanceData.averageGlucose {
                                 LabeledContent("Average Glucose") {
-                                    Group { Text(displayGlucosePreference.format(averageGlucose, includeUnit: false)).fontWeight(.semibold).foregroundStyle(.primary) + Text(" ") + Text(displayGlucosePreference.unit.localizedShortUnitString).foregroundStyle(.secondary) }.contentTransition(.numericText())
+                                    Group { Text(displayGlucosePreference.format(averageGlucose, includeUnit: false)).fontWeight(.semibold).foregroundColor(.primary) + Text(" ") + Text(displayGlucosePreference.unit.localizedShortUnitString).foregroundColor(.secondary) }.contentTransition(.numericText())
                                 }
                             }
                         }
@@ -239,7 +239,7 @@ struct PresetPerformanceHistoryView: View {
                                     .foregroundStyle(Color.glucoseVeryHigh)
                                     .contentTransition(.numericText())
                                 
-                                Text("Very High").font(.subheadline) + Text("  ") + Text(">\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 250), includeUnit: true))").font(.caption).foregroundStyle(.secondary)
+                                Text("Very High").font(.subheadline) + Text("  ") + Text(">\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 250), includeUnit: true))").font(.caption).foregroundColor(.secondary)
                             }
                             
                             GridRow {
@@ -247,7 +247,7 @@ struct PresetPerformanceHistoryView: View {
                                     .foregroundStyle(Color.glucoseHigh)
                                     .contentTransition(.numericText())
                                 
-                                Text("High").font(.subheadline) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 181), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 250), includeUnit: true))").font(.caption).foregroundStyle(.secondary)
+                                Text("High").font(.subheadline) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 181), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 250), includeUnit: true))").font(.caption).foregroundColor(.secondary)
                             }
                             
                             GridRow {
@@ -255,7 +255,7 @@ struct PresetPerformanceHistoryView: View {
                                     .foregroundStyle(Color.glucoseNormal)
                                     .contentTransition(.numericText())
                                 
-                                Text("Target").font(.subheadline).fontWeight(.semibold) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 70), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 180), includeUnit: true))").font(.caption).foregroundStyle(.secondary)
+                                Text("Target").font(.subheadline).fontWeight(.semibold) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 70), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 180), includeUnit: true))").font(.caption).foregroundColor(.secondary)
                             }
                             
                             GridRow {
@@ -263,7 +263,7 @@ struct PresetPerformanceHistoryView: View {
                                     .foregroundStyle(Color.glucoseLow)
                                     .contentTransition(.numericText())
                                 
-                                Text("Low").font(.subheadline) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 54), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 69), includeUnit: true))").font(.caption).foregroundStyle(.secondary)
+                                Text("Low").font(.subheadline) + Text("  ") + Text("\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 54), includeUnit: false))-\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 69), includeUnit: true))").font(.caption).foregroundColor(.secondary)
                             }
                             
                             GridRow {
@@ -271,7 +271,7 @@ struct PresetPerformanceHistoryView: View {
                                     .foregroundStyle(Color.glucoseVeryLow)
                                     .contentTransition(.numericText())
                                 
-                                Text("Very Low").font(.subheadline) + Text("  ") + Text("<\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 54), includeUnit: true))").font(.caption).foregroundStyle(.secondary)
+                                Text("Very Low").font(.subheadline) + Text("  ") + Text("<\(displayGlucosePreference.format(LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 54), includeUnit: true))").font(.caption).foregroundColor(.secondary)
                             }
                         }
                     }
