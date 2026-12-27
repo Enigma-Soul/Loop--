@@ -1,0 +1,17 @@
+diff --git a/LibreLoop/Pairing/LibreLoopPairingService.swift b/LibreLoop/Pairing/LibreLoopPairingService.swift
+index ddac903..0d33964 100644
+--- a/LibreLoop/Pairing/LibreLoopPairingService.swift
++++ b/LibreLoop/Pairing/LibreLoopPairingService.swift
+@@ -324,6 +324,12 @@ public final class LibreLoopPairingService {
+         onNFCResponse: @Sendable @escaping (NFCResponse) -> Void = { _ in },
+         onStage: @Sendable @escaping (Stage) -> Void = { _ in }
+     ) async throws -> PairOutcome {
++        #if !targetEnvironment(simulator)
++        guard #available(iOS 17.0, *) else {
++            throw Failure.underlying("Libre 3 NFC pairing requires iOS 17 or later.")
++        }
++        #endif
++
+         // Before NFC: activation starts the sensor's wear clock, so don't
+         // activate one we couldn't then authorize.
+         try await Self.ensureAppIdentities()

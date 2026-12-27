@@ -58,7 +58,7 @@ jobs:
         working-directory: workspace
         run: |
           echo "iOS ${{ matrix.ios }} / Loop $GITHUB_SHA / Workspace $WORKSPACE_REV" >> "$GITHUB_STEP_SUMMARY"
-          for module in LoopKit MedtrumKit LoopSupport OmnipodKit; do
+          for module in LoopKit MedtrumKit LoopSupport OmnipodKit LibreLoop; do
             patch="$PWD/Loop/Scripts/Patches/$module.patch"
             git -C "$module" apply "$patch"
           done
