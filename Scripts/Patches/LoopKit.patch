@@ -564,27 +564,9 @@ index f727223..1251d8c 100644
          }
      }
 diff --git a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift
-index 1a0165e..3fd7dcc 100644
+index 1a0165e..21c9409 100644
 --- a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
 +++ b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
-@@ -33,7 +33,7 @@ struct TherapyProfileView: View {
-     let profileName: String
- 
-     @StateObject private var editingDelegate: TherapyProfileEditingDelegate
--    @State private var therapySettingsViewModel: TherapySettingsViewModel
-+    @StateObject private var therapySettingsViewModel: TherapySettingsViewModel
-     @State private var alert: ProfileAlert?
-     @State private var isRenamingProfile = false
-     @State private var isWorking = false
-@@ -43,7 +43,7 @@ struct TherapyProfileView: View {
-         self.profileName = profileName
-         let editingDelegate = TherapyProfileEditingDelegate(viewModel: viewModel, profileName: profileName)
-         _editingDelegate = StateObject(wrappedValue: editingDelegate)
--        _therapySettingsViewModel = State(initialValue: viewModel.therapySettingsViewModel(forProfileNamed: profileName, editingDelegate: editingDelegate))
-+        _therapySettingsViewModel = StateObject(wrappedValue: viewModel.therapySettingsViewModel(forProfileNamed: profileName, editingDelegate: editingDelegate))
-     }
- 
-     private var profile: TherapyProfile? {
 @@ -153,7 +153,7 @@ struct TherapyProfileView: View {
          .onDisappear {
              editingDelegate.isScreenVisible = false
