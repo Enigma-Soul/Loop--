@@ -25,6 +25,8 @@ def main():
         ssl_keyfile=args.key,
         ssl_version=ssl.PROTOCOL_TLS_SERVER,
         proxy_headers=False,
+        ws_max_size=4096,
+        ws_max_queue=16,
         access_log=False,
     )
 

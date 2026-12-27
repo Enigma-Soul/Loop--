@@ -9,7 +9,14 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -159,6 +166,11 @@ def configure_loop(app, db, auth):
 
     # 单进程内保存短时连接状态，服务重启后等待手表重新上报。
     links: dict[str, tuple[str, float]] = {}
+    listeners: dict[tuple[str, str], set[asyncio.Event]] = {}
+
+    def notify(role, watch):
+        for event in listeners.get((role, watch), ()):
+            event.set()
 
     @app.post("/v1/sim/link/{state}")
     async def report_link(
@@ -166,6 +178,7 @@ def configure_loop(app, db, auth):
         device: str = Depends(auth("sim-watch")),
     ):
         links[device] = (state, monotonic())
+        notify("control", device)
         return {"state": state}
 
     @app.get("/v1/sim/link/{watch_id}")
@@ -176,7 +189,12 @@ def configure_loop(app, db, auth):
         return {"state": report[0], "age": int(monotonic() - report[1])}
 
     @app.post("/v1/sim/probes")
-    def create_probe(probe: Probe, device: str = Depends(auth("sim-control"))):
+    async def create_probe(probe: Probe, device: str = Depends(auth("sim-control"))):
+        result = await run_in_threadpool(insert_probe, probe)
+        notify("watch", probe.watch_id)
+        return result
+
+    def insert_probe(probe):
         with database(db) as con:
             con.execute("BEGIN IMMEDIATE")
             now = datetime.now(UTC).timestamp()
@@ -255,6 +273,119 @@ def configure_loop(app, db, auth):
                 "UPDATE probes SET received=? WHERE probe_id=?", (now, probe_id)
             )
         return {"received": now}
+
+    def next_probe(watch):
+        # 未确认的模拟探针在重连时重发，沿用数据库中的幂等送达和回执。
+        with database(db) as con:
+            row = con.execute(
+                "SELECT probe_id FROM probes WHERE watch_id=? AND received IS NULL "
+                "AND expires>? ORDER BY expires, probe_id LIMIT 1",
+                (watch, datetime.now(UTC).timestamp()),
+            ).fetchone()
+        return row["probe_id"] if row else None
+
+    @app.websocket("/v1/sim/ws/watch")
+    async def watch_socket(ws: WebSocket):
+        await stream(ws, "watch", None)
+
+    @app.websocket("/v1/sim/ws/control/{watch_id}")
+    async def control_socket(ws: WebSocket, watch_id: Identifier):
+        await stream(ws, "control", watch_id)
+
+    async def handle_watch(ws, device, frame, event):
+        if frame.get("type") == "link" and frame.get("state") in (
+            "connected",
+            "disconnected",
+        ):
+            await report_link(frame["state"], device)
+        elif frame.get("type") == "receipt" and isinstance(frame.get("probe_id"), str):
+            probe_id = frame["probe_id"]
+            try:
+                await run_in_threadpool(delivery, probe_id, device)
+                await run_in_threadpool(receipt, probe_id, device)
+                await ws.send_json({"type": "confirmed", "probe_id": probe_id})
+            except HTTPException as exc:
+                await ws.send_json({"type": "error", "code": exc.status_code})
+            event.set()
+        else:
+            raise ValueError
+
+    async def handle_control(ws, device, watch, frame):
+        if frame.get("type") == "status" and isinstance(frame.get("probe_id"), str):
+            result = await run_in_threadpool(status, frame["probe_id"], device)
+            if result["watch_id"] != watch:
+                raise ValueError
+        elif frame.get("type") == "probe":
+            probe = Probe.model_validate({**frame["probe"], "watch_id": watch})
+            result = await create_probe(probe, device)
+        else:
+            raise ValueError
+        await ws.send_json({"type": "probe", **result})
+
+    async def stream(ws, role, watch):
+        scheme, _, token = ws.headers.get("authorization", "").partition(" ")
+        if ws.url.scheme != "wss" or scheme.lower() != "bearer" or not token:
+            await ws.close()
+            return
+        verify = auth("sim-" + role)
+        credential = HTTPAuthorizationCredentials(scheme=scheme, credentials=token)
+        try:
+            device = verify(credential)
+        except HTTPException:
+            await ws.close()
+            return
+        watch = watch or device
+        await ws.accept()
+        event = asyncio.Event()
+        event.set()
+        subscribers = listeners.setdefault((role, watch), set())
+        subscribers.add(event)
+        incoming = asyncio.create_task(ws.receive_json())
+        wake = None
+        try:
+            while True:
+                if verify(credential) != device:
+                    raise ValueError
+                if role == "control":
+                    event.clear()
+                    await ws.send_json(
+                        {"type": "link", **await read_link(watch, device)}
+                    )
+                elif event.is_set():
+                    event.clear()
+                    probe_id = await run_in_threadpool(next_probe, device)
+                    if probe_id:
+                        await ws.send_json({"type": "probe", "probe_id": probe_id})
+                wake = asyncio.create_task(event.wait())
+                done, _ = await asyncio.wait(
+                    {incoming, wake}, timeout=15, return_when=asyncio.FIRST_COMPLETED
+                )
+                wake.cancel()
+                if incoming not in done:
+                    continue
+                frame = incoming.result()
+                if not isinstance(frame, dict) or verify(credential) != device:
+                    raise ValueError
+                if role == "watch":
+                    await handle_watch(ws, device, frame, event)
+                else:
+                    await handle_control(ws, device, watch, frame)
+                incoming = asyncio.create_task(ws.receive_json())
+        except (WebSocketDisconnect, OSError):
+            pass
+        except (ValueError, TypeError, KeyError, HTTPException):
+            await ws.close(code=1008)
+        finally:
+            subscribers.discard(event)
+            if not subscribers:
+                listeners.pop((role, watch), None)
+                if role == "watch":
+                    links.pop(watch, None)
+                    notify("control", watch)
+            tasks = [task for task in (incoming, wake) if task is not None]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def configure_bridge(app, db, auth, nightscout):

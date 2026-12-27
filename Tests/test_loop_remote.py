@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from libs.loop_remote import create_app, database
 
@@ -67,6 +68,51 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(
                 client.get(url + "watch", headers=control).json()["state"], "unknown"
             )
+
+    def test_websocket_requires_tls_and_role(self):
+        with self.client() as client:
+            for url, role in [
+                ("ws://testserver/v1/sim/ws/watch", "watch"),
+                ("wss://testserver/v1/sim/ws/watch", "control"),
+                ("wss://testserver/v1/sim/ws/control/watch", "watch"),
+            ]:
+                with (
+                    self.assertRaises(WebSocketDisconnect),
+                    client.websocket_connect(url, headers=self.headers(role)),
+                ):
+                    self.fail("unauthorized")
+
+    def test_websocket_push_reconnect_and_receipt(self):
+        root = "wss://testserver/v1/sim/ws/"
+        with (
+            self.client() as client,
+            client.websocket_connect(
+                root + "control/watch", headers=self.headers("control")
+            ) as control,
+        ):
+            self.assertEqual(control.receive_json()["state"], "unknown")
+            with client.websocket_connect(
+                root + "watch", headers=self.headers("watch")
+            ) as watch:
+                watch.send_json({"type": "link", "state": "connected"})
+                self.assertEqual(control.receive_json()["state"], "connected")
+                control.send_json({"type": "probe", "probe": {"probe_id": "ws1"}})
+                self.assertEqual(control.receive_json()["state"], "pending")
+                self.assertEqual(
+                    watch.receive_json(), {"type": "probe", "probe_id": "ws1"}
+                )
+            with client.websocket_connect(
+                root + "watch", headers=self.headers("watch")
+            ) as watch:
+                self.assertEqual(watch.receive_json()["probe_id"], "ws1")
+                for _ in range(2):
+                    watch.send_json({"type": "receipt", "probe_id": "ws1"})
+                    self.assertEqual(watch.receive_json()["type"], "confirmed")
+                watch.send_json({"type": "receipt", "probe_id": "absent"})
+                self.assertEqual(watch.receive_json()["code"], 404)
+                watch.send_json({"type": "invalid"})
+                with self.assertRaises(WebSocketDisconnect):
+                    watch.receive_json()
 
     def test_probe_requires_https_and_valid_role(self):
         client = self.client()
