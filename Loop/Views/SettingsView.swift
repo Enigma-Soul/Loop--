@@ -975,7 +975,7 @@ private struct MiniMedServerStatus: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(active)
-                Toggle("查询手表连接", isOn: $active)
+                Toggle("订阅手表连接", isOn: $active)
                     .disabled(!active && token.count < 32)
             }
             Section {
@@ -990,8 +990,8 @@ private struct MiniMedServerStatus: View {
                 message = "未查询"
                 return
             }
-            message = "正在查询"
-            await poll()
+            message = "正在建立 WSS 连接"
+            await subscribe()
         }
         .onDisappear {
             active = false
@@ -1001,36 +1001,60 @@ private struct MiniMedServerStatus: View {
     }
 
     @MainActor
-    private func poll() async {
+    private func subscribe() async {
         let session = URLSession(configuration: .ephemeral, delegate: LinkRedirectPolicy(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        guard let url = URL(string: "https://enigmasoul.dpdns.org/v1/sim/link/watch") else { return }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        guard let url = URL(string: "wss://enigmasoul.dpdns.org/v1/sim/ws/control/watch") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        var delay = 1
         while !Task.isCancelled {
+            let socket = session.webSocketTask(with: request)
+            socket.maximumMessageSize = 4096
+            socket.resume()
             do {
-                let (data, response) = try await session.data(for: request)
-                try Task.checkCancellation()
-                let code = (response as? HTTPURLResponse)?.statusCode
-                if code == 401 || code == 403 {
-                    message = "控制端令牌未获授权，请关闭查询后重新输入"
+                try await withTaskCancellationHandler(operation: {
+                    while !Task.isCancelled {
+                        let snapshot = try await receiveSnapshot(socket)
+                        try Task.checkCancellation()
+                        delay = 1
+                        if let age = snapshot.age, (0..<45).contains(age),
+                           ["connected", "disconnected"].contains(snapshot.state) {
+                            let label = snapshot.state == "connected" ? "已连接" : "未连接"
+                            let time = Date().formatted(date: .omitted, time: .standard)
+                            message = "上次推送 \(time) · \(age) 秒前上报\nRileyLink \(label)"
+                        } else {
+                            message = "连接未知，请在手表前台打开 Loop Watch"
+                        }
+                    }
+                }, onCancel: {
+                    socket.cancel(with: .goingAway, reason: nil)
+                })
+            } catch {
+                socket.cancel(with: .goingAway, reason: nil)
+                if Task.isCancelled { return }
+                if (socket.response as? HTTPURLResponse)?.statusCode == 403 {
+                    message = "控制端令牌未获授权，请关闭订阅后重新输入"
                     return
                 }
-                guard code == 200 else { throw URLError(.badServerResponse) }
-                let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
-                let time = Date().formatted(date: .omitted, time: .standard)
-                if let age = snapshot.age, (0..<45).contains(age),
-                   ["connected", "disconnected"].contains(snapshot.state) {
-                    let label = snapshot.state == "connected" ? "已连接" : "未连接"
-                    message = "上次查询 \(time) · \(age) 秒前上报\nRileyLink \(label)"
-                } else {
-                    message = "连接未知，请在手表前台打开 Loop Watch"
-                }
-            } catch {
-                if Task.isCancelled { return }
-                message = "无法获取手表状态"
+                message = "WSS 已断开，连接状态未知，正在重试"
+                do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) } catch { return }
+                delay = min(delay * 2, 30)
             }
-            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
         }
+    }
+
+    private func receiveSnapshot(_ socket: URLSessionWebSocketTask) async throws -> Snapshot {
+        // 服务器定期推送快照，即使网络半断开也不能无限保留旧状态。
+        let watchdog = Task {
+            try await Task.sleep(nanoseconds: 35_000_000_000)
+            try Task.checkCancellation()
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        defer { watchdog.cancel() }
+        guard case .string(let text) = try await socket.receive() else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return try JSONDecoder().decode(Snapshot.self, from: Data(text.utf8))
     }
 }
