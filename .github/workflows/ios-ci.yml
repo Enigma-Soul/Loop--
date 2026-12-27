@@ -62,7 +62,25 @@ jobs:
             patch="$PWD/Loop/Scripts/Patches/$module.patch"
             git -C "$module" apply "$patch"
           done
+      - name: Identify Xcode toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+      # 只复用包仓库和编译器内容寻址缓存，不恢复成品、签名或整个 DerivedData。
+      - name: Restore compiler and package caches
+        if: github.ref_type != 'tag'
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/loop-cas
+            ${{ runner.temp }}/loop-build/SourcePackages/repositories
+          key: ios-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ matrix.ios }}-${{ env.WORKSPACE_REV }}-${{ github.sha }}
+          restore-keys: |
+            ios-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ matrix.ios }}-${{ env.WORKSPACE_REV }}-
       - name: Build for iPhone
+        id: compile
         working-directory: workspace
         run: |
           # 17.6 由 Loop.xcconfig 设置，避免覆盖 SwiftPM 包自己的部署目标。
@@ -70,7 +88,6 @@ jobs:
           if [[ "${{ matrix.ios }}" == "16.3" ]]; then
             set -- IPHONEOS_DEPLOYMENT_TARGET=16.3 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LOOP_IOS16'
           fi
-          xcodebuild -version
           xcodebuild \
             -skipMacroValidation \
             -workspace LoopWorkspace.xcworkspace \
@@ -78,12 +95,26 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/loop-build" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/loop-cas" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= \
             "$@" \
             MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
             build
+      - name: Save compiler and package caches
+        if: >-
+          !cancelled() && github.ref_type != 'tag' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-primary-key != '' &&
+          (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure')
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ runner.temp }}/loop-cas
+            ${{ runner.temp }}/loop-build/SourcePackages/repositories
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Verify iOS ${{ matrix.ios }} deployment targets
         run: |
           python3 workspace/Loop/Scripts/check-ios-deployment.py \
