@@ -40,7 +40,7 @@ internal class WatchStream(
                 main.post {
                     if (socket !== webSocket) return@post
                     delay = 1000L
-                    status("已连接 · 握手 ${SystemClock.elapsedRealtime() - started} ms")
+                    status("握手 ${SystemClock.elapsedRealtime() - started} ms")
                     task("等待探针")
                     report()
                 }
@@ -61,7 +61,7 @@ internal class WatchStream(
                         }
                         "confirmed" -> {
                             val sent = pending.remove(frame.optString("probe_id")) ?: return@post
-                            task("探针已确认 · 往返 ${SystemClock.elapsedRealtime() - sent} ms")
+                            task("回执往返 ${SystemClock.elapsedRealtime() - sent} ms")
                         }
                         "error" -> task("探针未确认")
                     }
@@ -84,9 +84,9 @@ internal class WatchStream(
                     task("暂停")
                     main.removeCallbacks(heartbeat)
                     if (denied) {
-                        status("WSS 未获授权，请检查令牌")
+                        status("令牌无效")
                     } else {
-                        status("WSS 已断开，正在重试")
+                        status("未连接 · 重试中")
                         main.postDelayed({ connect(target) }, delay)
                         delay = (delay * 2).coerceAtMost(30000L)
                     }
@@ -112,6 +112,6 @@ internal class WatchStream(
     private companion object {
         val idPattern = Regex("[A-Za-z0-9_.:-]{1,128}")
         val client = OkHttpClient.Builder().followRedirects(false)
-            .pingInterval(20, TimeUnit.SECONDS).build()
+            .pingInterval(30, TimeUnit.SECONDS).build()
     }
 }

@@ -2,6 +2,11 @@ package org.loopremote.watch
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.text.TextUtils
 import android.graphics.Color
 import android.view.View
 import android.content.pm.PackageManager
@@ -17,7 +22,28 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
-    private lateinit var stream: WatchStream
+    private var service: LinkService? = null
+    private var bound = false
+    private val binding = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val current = (binder as LinkService.LocalBinder).service
+            service = current
+            current.changed = ::render
+            current.found = ::deviceFound
+            connection?.let(current::configure)
+            render()
+            if (page == Page.DEVICES && !current.remembered && !current.bluetooth.connectingOrConnected) {
+                requestBluetoothCheck()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+            server.text = "未连接"
+            link.text = "未连接"
+            task.text = "暂停"
+        }
+    }
     private lateinit var store: ConnectionStore
     private lateinit var body: LinearLayout
     private lateinit var server: TextView
@@ -26,16 +52,13 @@ class MainActivity : Activity() {
     private lateinit var scanStatus: TextView
     private lateinit var list: LinearLayout
     private val rows = mutableMapOf<String, TextView>()
-    private var selected = ""
     private var page = Page.HOME
     private enum class Page { HOME, SETTINGS, SERVER, DEVICES }
-    private lateinit var bluetoothCheck: BluetoothCheck
     private var connection: Connection? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ConnectionStore(this)
-        stream = WatchStream({ bluetoothCheck.ready }, { task.text = it }) { server.text = it }
         connection = runCatching { store.load() }.getOrNull()
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val pending = filesDir.resolve("setup.json")
@@ -51,19 +74,22 @@ class MainActivity : Activity() {
                 pending.delete()
             }
         }
-        server = label("未配置")
+        server = label(if (connection == null) "未配置" else "未连接")
         link = label("未连接")
         task = label("空闲")
         scanStatus = label("")
-        bluetoothCheck = BluetoothCheck(this, ::deviceFound) { message ->
-            scanStatus.text = message
-            link.text = if (bluetoothCheck.connectingOrConnected) "$selected · $message" else "未连接"
-            if (page == Page.DEVICES && !bluetoothCheck.connectingOrConnected) {
-                refreshAction.text = "重新扫描   ›"
-            }
-            stream.report()
-        }
         home()
+    }
+
+    private fun render() {
+        val current = service ?: return
+        server.text = current.server
+        link.text = current.link
+        task.text = current.task
+        if (page != Page.DEVICES) return
+        scanStatus.text = if (current.bluetooth.ready) current.link else current.message
+        refreshAction.text = if (current.bluetooth.connectingOrConnected || current.remembered)
+            "断开连接" else "重新扫描"
     }
 
     private lateinit var refreshAction: TextView
@@ -84,6 +110,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(22), dp(24), dp(22), dp(36))
+        }
+        if (target == Page.HOME) {
+            body.setBackgroundColor(Color.BLACK)
+            body.setPadding(dp(24), dp(18), dp(24), dp(20))
+            setContentView(body)
+            return
         }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -106,7 +138,12 @@ class MainActivity : Activity() {
     private fun detail(title: String, value: TextView) {
         body.addView(label(title, 12f).apply { setTextColor(0xff78dccc.toInt()) })
         (value.parent as? LinearLayout)?.removeView(value)
-        body.addView(value)
+        if (page == Page.HOME) {
+            value.maxLines = 1
+            value.ellipsize = TextUtils.TruncateAt.END
+            value.setPadding(0, 0, 0, 0)
+            body.addView(value, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else body.addView(value)
     }
 
     private fun home() {
@@ -114,54 +151,64 @@ class MainActivity : Activity() {
         detail("服务器", server)
         detail("蓝牙", link)
         detail("当前任务", task)
-        row("设置   ›") { settings() }
+        row("设置") { settings() }
     }
 
     private fun settings() {
         screen(Page.SETTINGS, "设置")
-        row("服务器连接   ›") { configure() }
-        row("蓝牙设备   ›") { devices() }
+        row("服务设置") { configure() }
+        row("蓝牙设备") { devices() }
         row("返回首页") { home() }
+        row("停止后台") {
+            stopService(Intent(this, LinkService::class.java))
+            finish()
+        }
     }
 
     private fun devices() {
         screen(Page.DEVICES, "蓝牙设备")
-        detail("前台连接", scanStatus)
+        detail("连接状态", scanStatus)
+        rows.clear()
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(list, -1, -2)
-        refreshAction = row("重新扫描   ›") {
-            if (bluetoothCheck.connectingOrConnected) bluetoothCheck.stop() else requestBluetoothCheck()
+        refreshAction = row("重新扫描") {
+            val current = service ?: run {
+                requestBluetoothCheck()
+                return@row
+            }
+            if (current.bluetooth.connectingOrConnected || current.remembered) current.disconnect()
+            else requestBluetoothCheck()
         }
         row("返回设置") { leaveDevices() }
-        if (bluetoothCheck.connectingOrConnected) {
-            scanStatus.text = link.text
-            refreshAction.text = "断开连接"
-        } else requestBluetoothCheck()
+        render()
+        val current = service ?: return
+        if (!current.remembered && !current.bluetooth.connectingOrConnected) requestBluetoothCheck()
     }
 
     private fun scan() {
-        if (page != Page.DEVICES || bluetoothCheck.scanning) return
+        val current = service ?: return
+        if (page != Page.DEVICES || current.bluetooth.scanning ||
+            current.bluetooth.connectingOrConnected || current.remembered) return
         list.removeAllViews()
         rows.clear()
-        bluetoothCheck.start()
+        current.bluetooth.start()
     }
 
     private fun deviceFound(address: String, name: String, signal: Int) {
         if (page != Page.DEVICES) return
         val entry = rows.getOrPut(address) {
             row("", list) {
-                selected = "$name · ${address.takeLast(5)}"
                 list.removeAllViews()
                 rows.clear()
                 refreshAction.text = "断开连接"
-                bluetoothCheck.connect(address)
+                service?.choose(address, name)
             }.apply { textSize = 13f }
         }
-        entry.text = "$name  ›\n$address · $signal dBm"
+        entry.text = "$name\n$address · $signal dBm"
     }
 
     private fun leaveDevices() {
-        if (!bluetoothCheck.connectingOrConnected) bluetoothCheck.stop()
+        service?.bluetooth?.let { if (!it.connectingOrConnected) it.stop() }
         settings()
     }
 
@@ -177,16 +224,28 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        connection?.let(stream::start)
+        if (Build.VERSION.SDK_INT >= 34 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestBluetoothCheck()
+        } else startLink()
+    }
+
+    private fun startLink() {
+        if (bound) return
+        val intent = Intent(this, LinkService::class.java)
+        startForegroundService(intent)
+        bound = bindService(intent, binding, BIND_AUTO_CREATE)
     }
 
     override fun onStop() {
-        bluetoothCheck.stop()
-        stream.stop()
-        if (page == Page.DEVICES) {
-            rows.clear()
-            list.removeAllViews()
+        service?.let {
+            it.changed = null
+            it.found = null
+            if (it.bluetooth.scanning) it.bluetooth.stop()
         }
+        if (bound) unbindService(binding)
+        bound = false
+        service = null
         super.onStop()
     }
 
@@ -197,7 +256,9 @@ class MainActivity : Activity() {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         val missing = required.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) scan()
+        if (missing.isEmpty()) {
+            if (!bound) startLink() else scan()
+        }
         else requestPermissions(missing.toTypedArray(), BLUETOOTH_CHECK_PERMISSION)
     }
 
@@ -205,14 +266,14 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != BLUETOOTH_CHECK_PERMISSION) return
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            scan()
+            if (!bound) startLink() else scan()
         } else {
             Toast.makeText(this, "请允许扫描和连接附近设备", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun configure() {
-        screen(Page.SERVER, "服务器连接")
+        screen(Page.SERVER, "服务设置")
         fun field(title: String, initial: String, secret: Boolean = false) = EditText(this).apply {
             hint = title
             inputType = InputType.TYPE_CLASS_TEXT or
@@ -224,12 +285,12 @@ class MainActivity : Activity() {
         }
         val endpoint = field("HTTPS 地址", connection?.endpoint.orEmpty())
         val token = field("台架令牌", connection?.simulator.orEmpty(), true)
-        row("保存并连接") {
+        row("保存连接") {
             runCatching {
                 Connection(endpoint.text.toString().trim(), token.text.toString().trim()).also(store::save)
             }.onSuccess {
                 connection = it
-                stream.start(it)
+                service?.configure(it)
                 home()
             }.onFailure {
                 Toast.makeText(this, "请检查 HTTPS 地址和令牌", Toast.LENGTH_SHORT).show()

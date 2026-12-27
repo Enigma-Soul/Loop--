@@ -87,7 +87,20 @@ internal class BluetoothCheck(private val context: Context, private val found: (
     }
 
     fun connect(address: String) {
-        val device = devices[address] ?: return
+        connect(devices[address] ?: return, false)
+    }
+
+    fun reconnect(address: String) {
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+        try {
+            if (adapter == null || !adapter.isEnabled) return finish("请打开蓝牙")
+            connect(adapter.getRemoteDevice(address), true)
+        } catch (_: SecurityException) {
+            finish("请授权蓝牙")
+        }
+    }
+
+    private fun connect(device: BluetoothDevice, automatic: Boolean) {
         release()
         val revision = generation
         val callback = object : BluetoothGattCallback() {
@@ -137,9 +150,14 @@ internal class BluetoothCheck(private val context: Context, private val found: (
             }
         }
         try {
-            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            gatt = device.connectGatt(context, automatic, callback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
                 finish("无法发起 BLE 连接")
+                return
+            }
+            // 由系统等待已知设备回到范围内，避免持续主动扫描。
+            if (automatic) {
+                onStatus("等待设备回到附近")
                 return
             }
             onStatus("正在连接蓝牙")
