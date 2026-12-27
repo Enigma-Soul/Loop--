@@ -1,14 +1,16 @@
 #!/bin/bash
 set -euo pipefail
+[[ "${1:-}" == 16.3 ]] || exit 2
 
 stage=$(mktemp -d "$RUNNER_TEMP/trollstore.XXXXXX")
 app="$stage/Payload/Loop.app"
 ipa="$RUNNER_TEMP/Loop-iOS-${1:?}-TrollStore.ipa"
 ditto "$RUNNER_TEMP/ipa/Payload" "$stage/Payload"
 bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
-group="group.${bundle}Group"
-# 仅供临时签名测试，不代表已注册的 Apple 团队。
-team=LOOPTEST16
+group=$(plutil -extract AppGroupIdentifier raw "$app/Info.plist")
+[[ "$group" == "group.${bundle}Group" ]]
+# 固定项目标识，仅用于 TrollStore ad hoc 签名。
+team=ENIGMASOUL
 
 # 先签嵌套组件，避免修改子组件后外层签名失效。
 while IFS= read -r -d '' item; do
@@ -18,6 +20,9 @@ done < <(find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0
 sign_target() {
     local target="$1" source="$2" identifier
     identifier=$(plutil -extract CFBundleIdentifier raw "$target/Info.plist")
+    if [[ "$target" != "$watch" ]]; then
+        [[ "$(plutil -extract AppGroupIdentifier raw "$target/Info.plist")" == "$group" ]]
+    fi
     python3 - "$source" "$stage/expected.plist" "$group" "$team" "$identifier" <<'PY'
 import plistlib
 import sys

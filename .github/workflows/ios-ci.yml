@@ -104,11 +104,13 @@ jobs:
           path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-unsigned.ipa
           if-no-files-found: error
       - name: Package and verify TrollStore IPA
-        run: bash workspace/Loop/Scripts/package-trollstore.sh ${{ matrix.ios }}
+        if: matrix.ios == '16.3'
+        run: bash workspace/Loop/Scripts/package-trollstore.sh 16.3
       - uses: actions/upload-artifact@v6
+        if: matrix.ios == '16.3'
         with:
-          name: loop-ios-${{ matrix.ios }}-trollstore
-          path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-TrollStore.ipa
+          name: loop-ios-16.3-trollstore
+          path: ${{ runner.temp }}/Loop-iOS-16.3-TrollStore.ipa
           if-no-files-found: error
 
   release:
@@ -127,6 +129,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(packages/*.ipa)
-          test "${#files[@]}" = 4
+          files=(packages/Loop-iOS-{16.3-unsigned,16.3-TrollStore,17.6-unsigned}.ipa)
+          for file in "${files[@]}"; do unzip -tq "$file"; done
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}"

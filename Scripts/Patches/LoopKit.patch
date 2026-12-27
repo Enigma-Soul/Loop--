@@ -118,7 +118,7 @@ index c27b17e..3d6ed41 100644
      public enum TrainingCompletionConfiguration {
          case trainingCompletion(PresetsTrainingCompletion)
 diff --git a/LoopKit/TemporaryScheduleOverrideHistory.swift b/LoopKit/TemporaryScheduleOverrideHistory.swift
-index 96fcf5f..d2dd5b0 100644
+index 96fcf5f..7057c5f 100644
 --- a/LoopKit/TemporaryScheduleOverrideHistory.swift
 +++ b/LoopKit/TemporaryScheduleOverrideHistory.swift
 @@ -7,7 +7,9 @@
@@ -141,15 +141,15 @@ index 96fcf5f..d2dd5b0 100644
  public final class TemporaryScheduleOverrideHistory {
      
      public static var relevantTimeWindow: TimeInterval = 1
-@@ -106,10 +110,48 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -106,10 +110,49 @@ public final class TemporaryScheduleOverrideHistory {
      
      private var modificationCounter: Int64 = 0
  
--    @Transient public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
-+    #if !LOOP_IOS16 || !os(iOS)
-+    @Transient
-+    #endif
++    #if LOOP_IOS16 && os(iOS)
 +    public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
++    #else
+     @Transient public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
++    #endif
  
      public init() {}
  
@@ -191,7 +191,7 @@ index 96fcf5f..d2dd5b0 100644
      // SwiftData models don't run property observers, so this can't be a didSet on recentEvents.
      private func eventsDidChange() {
          modificationCounter += 1
-@@ -132,7 +174,7 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -132,7 +175,7 @@ public final class TemporaryScheduleOverrideHistory {
              cancelActiveOverride(at: enableDate)
          }
          delegate?.temporaryScheduleOverrideHistoryDidUpdate(self)
@@ -200,7 +200,7 @@ index 96fcf5f..d2dd5b0 100644
      }
  
      public func activeOverride(at date: Date) -> TemporaryScheduleOverride? {
-@@ -154,7 +196,7 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -154,7 +197,7 @@ public final class TemporaryScheduleOverrideHistory {
              }
          }
          eventsDidChange()
@@ -209,7 +209,7 @@ index 96fcf5f..d2dd5b0 100644
      }
      
      // Deletes overrides that start after the passed in override.
-@@ -181,7 +223,7 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -181,7 +224,7 @@ public final class TemporaryScheduleOverrideHistory {
          let enabledEvent = OverrideEvent(override: override, modificationCounter: modificationCounter)
          recentEvents.append(enabledEvent)
          eventsDidChange()
@@ -218,7 +218,7 @@ index 96fcf5f..d2dd5b0 100644
      }
  
      private func cancelActiveOverride(at date: Date) {
-@@ -203,7 +245,7 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -203,7 +246,7 @@ public final class TemporaryScheduleOverrideHistory {
              }
          }
          
@@ -227,7 +227,7 @@ index 96fcf5f..d2dd5b0 100644
      }
  
      public func resolvingRecentBasalSchedule(_ base: BasalRateSchedule, relativeTo referenceDate: Date = Date()) -> BasalRateSchedule {
-@@ -317,7 +359,7 @@ public final class TemporaryScheduleOverrideHistory {
+@@ -317,7 +360,7 @@ public final class TemporaryScheduleOverrideHistory {
      func wipeHistory() {
          recentEvents.removeAll()
          modificationCounter = 0
@@ -236,7 +236,7 @@ index 96fcf5f..d2dd5b0 100644
      }
      
      public func queryByAnchor(_ anchor: QueryAnchor?) -> (resultOverrides: [TemporaryScheduleOverride], deletedOverrides: [TemporaryScheduleOverride], newAnchor: QueryAnchor)  {
-@@ -400,6 +442,22 @@ private extension Date {
+@@ -400,6 +443,22 @@ private extension Date {
  @MainActor
  public class TemporaryScheduleOverrideHistoryContainer {
      public static let shared = TemporaryScheduleOverrideHistoryContainer()
@@ -259,7 +259,7 @@ index 96fcf5f..d2dd5b0 100644
      public let context: ModelContext
  
      private static let log = OSLog(subsystem: "com.loopkit.LoopKit", category: "TemporaryScheduleOverrideHistoryContainer")
-@@ -473,4 +531,5 @@ public class TemporaryScheduleOverrideHistoryContainer {
+@@ -473,4 +532,5 @@ public class TemporaryScheduleOverrideHistoryContainer {
                     o.syncIdentifier.uuidString)
          }
      }

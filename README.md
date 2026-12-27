@@ -17,12 +17,12 @@
 
 在 [Actions](https://github.com/Enigma-Soul/Loop--/actions) 查看开发构建。同分支新提交会取消过期构建。工作流合入默认分支后，可通过 `gh workflow run ios-ci.yml --ref develop` 手动构建。
 
-两档最低系统版本共用当前提交、LoopWorkspace 依赖和 Release 配置。依赖兼容补丁位于 [Scripts/Patches](Scripts/Patches)，构建步骤见 [ios-ci.yml](.github/workflows/ios-ci.yml)。每档分别输出 unsigned 和 TrollStore IPA。
+两档最低系统版本共用当前提交、LoopWorkspace 依赖和 Release 配置。依赖兼容补丁位于 [Scripts/Patches](Scripts/Patches)，构建步骤见 [ios-ci.yml](.github/workflows/ios-ci.yml)。两档均生成 unsigned IPA，仅 16.3 生成 TrollStore IPA。TrollStore 包使用固定的 ad hoc 标识 ENIGMASOUL，旧版 LOOPTEST16 的覆盖安装与钥匙串访问尚未验证。
 
 - `Loop-iOS-16.3-{unsigned,TrollStore}.ipa`
-- `Loop-iOS-17.6-{unsigned,TrollStore}.ipa`
+- `Loop-iOS-17.6-unsigned.ipa`
 
-从已验证的稳定提交推送 `v*` 标签后，CI 会在四个产物全部通过检查时创建 GitHub Release。迁移前的 iOS 提交保存在 `archive/pre-unify/*` 标签下。
+从已验证的稳定提交推送 `v*` 标签后，CI 会在三个产物全部通过检查时创建 GitHub Release。迁移前的 iOS 提交保存在 `archive/pre-unify/*` 标签下。
 
 > [!WARNING]
 > 统一版仍在验证中。打包成功不能证明设备兼容性或输注安全性。请使用模拟设备测试。
