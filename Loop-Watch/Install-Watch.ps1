@@ -1,7 +1,7 @@
 #requires -Version 7.0
 param(
     [string]$Apk = "$PSScriptRoot/app/build/outputs/apk/debug/app-debug.apk",
-    [string]$Endpoint = 'https://enigmasoul.dpdns.org',
+
     [string]$Credentials,
     [string]$Serial,
     [string]$Adb = 'adb'
@@ -10,9 +10,18 @@ $ErrorActionPreference = 'Stop'
 $package = 'org.loopremote.watch'
 $device = @()
 if ($Serial) { $device = @('-s', $Serial) }
-if ($Endpoint -cne 'https://enigmasoul.dpdns.org') {
-    throw 'Refusing to send stored credentials to another origin.'
+$Endpoint = $env:LOOP_WATCH_ENDPOINT
+if (!$Endpoint) {
+    $Endpoint = [Environment]::GetEnvironmentVariable('LOOP_WATCH_ENDPOINT', 'User')
 }
+if ($Endpoint -cnotmatch '^https://[^/?#@\s\\]+/?$' -or
+    ![Uri]::IsWellFormedUriString($Endpoint, [UriKind]::Absolute)) {
+    throw 'Set LOOP_WATCH_ENDPOINT to a trusted HTTPS origin before installing.'
+}
+if (!$PSBoundParameters.ContainsKey('Apk') -and $PSCommandPath -match 'Install-Watch-([0-9a-f]{7,40})\.ps1$') {
+    $Apk = Join-Path $PSScriptRoot "Loop-Watch-$($Matches[1]).apk"
+}
+if (!(Test-Path -LiteralPath $Apk -PathType Leaf)) { throw 'Watch APK not found' }
 $token = if ($Credentials) {
     (Get-Content -LiteralPath $Credentials -Raw | ConvertFrom-Json).watch.token
 } else {

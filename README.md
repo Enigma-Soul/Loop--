@@ -7,10 +7,11 @@
 打开 [OPPO Watch CI](https://github.com/Enigma-Soul/Loop--/actions/workflows/watch-ci.yml?query=branch%3Aloop-watch) 最近一次成功运行。在 Artifacts 中下载 `loop-watch-debug`，解压后在产物根目录打开 PowerShell 7。手表开启调试并连接 ADB 后运行下面的脚本，在电脑上按提示输入手表令牌。
 
 ```powershell
+$env:LOOP_WATCH_ENDPOINT = 'https://watch.example.com'
 ./Install-Watch.ps1
 ```
 
-默认地址为 `https://enigmasoul.dpdns.org`。可用 `-Adb` 指定 adb.exe 路径，`-Serial` 选择设备，`-Credentials` 指定包含 `watch.token` 的本地 JSON 文件。脚本使用 `adb install -r` 安装调试 APK，通过 `run-as` 将配置送入应用私有目录。应用启动后加密保存并删除临时配置。仅在可信电脑上使用，勿将凭证文件提交到仓库。
+脚本从环境变量 `LOOP_WATCH_ENDPOINT` 读取可信 HTTPS 地址，未配置时停止安装。示例为 `https://watch.example.com`。可用 `-Adb` 指定 adb.exe 路径，`-Serial` 选择设备，`-Credentials` 指定包含 `watch.token` 的本地 JSON 文件。脚本使用 `adb install -r` 安装调试 APK，通过 `run-as` 将配置送入应用私有目录。应用启动后加密保存并删除临时配置。仅在可信电脑上使用，勿将凭证文件提交到仓库。
 
 从 5edad795 起，分支推送构建使用固定调试证书。旧版临时证书不同会导致覆盖安装失败，脚本不会自行卸载。安装能力和独立网络受手表型号、固件及运营商配置影响，需要在目标设备上验证。
 
