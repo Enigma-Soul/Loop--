@@ -837,7 +837,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                             
                             InsetContent(spacing: 8) {
@@ -858,7 +858,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                             
                             InsetContent(spacing: 8) {
@@ -886,7 +886,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)

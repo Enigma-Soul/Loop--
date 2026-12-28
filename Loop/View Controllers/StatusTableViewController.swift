@@ -1218,9 +1218,9 @@ final class StatusTableViewController: LoopChartsTableViewController {
             let footerText: Text
             let lastBolusLabel = Text("Last Bolus: ")
             let lastBolusValue = Text("\(formattedBolusValue) ").fontWeight(.semibold)
-            let icon = Text(Image(systemName: "hourglass.bottomhalf.filled")).foregroundStyle(.secondary)
-            let exactTime = Text("at \(lastManualDose.startDate.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
-            let roundedTime = Text(" \(Int(hoursDifference.rounded())) hours ago").foregroundStyle(.secondary)
+            let icon = Text(Image(systemName: "hourglass.bottomhalf.filled")).foregroundColor(.secondary)
+            let exactTime = Text("at \(lastManualDose.startDate.formatted(date: .omitted, time: .shortened))").foregroundColor(.secondary)
+            let roundedTime = Text(" \(Int(hoursDifference.rounded())) hours ago").foregroundColor(.secondary)
 
             switch hoursDifference {
             case ..<6:

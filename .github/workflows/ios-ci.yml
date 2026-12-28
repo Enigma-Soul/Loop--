@@ -35,7 +35,7 @@ jobs:
       matrix:
         ios: ['17.6', '16.3']
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Check out build workspace
         uses: actions/checkout@v5
@@ -90,6 +90,7 @@ jobs:
             set -- IPHONEOS_DEPLOYMENT_TARGET=16.3 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LOOP_IOS16'
           fi
           xcodebuild \
+            -showBuildTimingSummary \
             -skipMacroValidation \
             -workspace LoopWorkspace.xcworkspace \
             -scheme LoopWorkspace \
@@ -104,11 +105,27 @@ jobs:
             "$@" \
             MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
             build
-      - name: Save compiler and package caches
+      - name: Snapshot compiler cache
         if: >-
           !cancelled() && github.ref_type != 'tag' && github.event_name != 'pull_request' &&
           steps.cache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-primary-key != '' &&
           (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure')
+        id: snapshot
+        continue-on-error: true
+        run: |
+          # Xcode 退出后仍可能收缩索引。等写入结束，再克隆目录供 tar 读取。
+          cd "$RUNNER_TEMP"
+          if [[ -d loop-cas ]]; then
+            for attempt in {1..15}; do
+              if ! lsof +D loop-cas >/dev/null 2>&1; then break; fi
+              sleep 2
+            done
+            if lsof +D loop-cas >/dev/null 2>&1; then exit 1; fi
+            mv loop-cas loop-cas-live
+            cp -cR loop-cas-live loop-cas
+          fi
+      - name: Save compiler and package caches
+        if: "!cancelled() && steps.snapshot.outcome == 'success'"
         continue-on-error: true
         uses: actions/cache/save@v5
         with:

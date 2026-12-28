@@ -29,9 +29,9 @@ struct EstimatedReadTime: View {
     
     var body: some View {
         Text(Image(systemName: "clock"))
-            .foregroundStyle(Color.accentColor)
+            .foregroundColor(Color.accentColor)
         + Text(" \(readTimeString) read")
-            .foregroundStyle(Color.secondary)
+            .foregroundColor(Color.secondary)
     }
 }
 
