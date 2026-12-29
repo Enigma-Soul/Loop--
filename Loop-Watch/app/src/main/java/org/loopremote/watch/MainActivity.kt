@@ -165,7 +165,7 @@ class MainActivity : Activity() {
     private fun settings() {
         screen(Page.SETTINGS, "设置")
         row("服务设置") { configure() }
-        row("手机配对码（含令牌）") { showPairingCode() }
+        row("手机配对") { showPairingCode() }
         row("蓝牙设备") { devices() }
         row("停止后台") {
             stopService(Intent(this, LinkService::class.java))
