@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated, Literal
 
+from anyio import CancelScope
 from fastapi import (
     Depends,
     FastAPI,
@@ -393,7 +394,9 @@ def configure_loop(app, db, auth):
             tasks = [task for task in (incoming, wake) if task is not None]
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # 客户端退出时，先回收已取消的接收和唤醒任务。
+            with CancelScope(shield=True):
+                await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def configure_bridge(app, db, auth, nightscout):
