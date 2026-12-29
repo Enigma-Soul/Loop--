@@ -2,6 +2,13 @@ package org.loopremote.watch
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.WindowManager
+import android.widget.ImageView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -22,6 +29,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    private var pairingDialog: Dialog? = null
     private var service: LinkService? = null
     private var bound = false
     private val binding = object : ServiceConnection {
@@ -157,12 +165,55 @@ class MainActivity : Activity() {
     private fun settings() {
         screen(Page.SETTINGS, "设置")
         row("服务设置") { configure() }
+        row("手机配对码（含令牌）") { showPairingCode() }
         row("蓝牙设备") { devices() }
         row("停止后台") {
             stopService(Intent(this, LinkService::class.java))
             finish()
         }
         row("返回首页") { home() }
+    }
+
+    private fun showPairingCode() {
+        val target = connection ?: return configure()
+        val link = target.endpoint.trimEnd('/').replaceFirst("https://", "loopserver://") +
+            "#token=" + Uri.encode(target.simulator)
+        // 圆屏内接正方形，保留二维码白边并按整数像素绘制。
+        val size = minOf(window.decorView.width, window.decorView.height) * 7 / 10
+        val bitmap = runCatching {
+            val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, size, size)
+            require(matrix.width == size)
+            val pixels = IntArray(size * size) {
+                if (matrix[it % size, it / size]) Color.BLACK else Color.WHITE
+            }
+            Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        }.getOrElse {
+            Toast.makeText(this, "配对码生成失败，请检查服务设置", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageBitmap(bitmap)
+            contentDescription = "手机配对码，点击关闭"
+            setOnClickListener { dialog.dismiss() }
+        }
+        val close = Runnable { dialog.dismiss() }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setContentView(image)
+        dialog.setOnDismissListener {
+            image.removeCallbacks(close)
+            image.setImageDrawable(null)
+            pairingDialog = null
+        }
+        pairingDialog = dialog
+        dialog.show()
+        image.postDelayed(close, 60_000)
+    }
+
+    override fun onPause() {
+        pairingDialog?.dismiss()
+        super.onPause()
     }
 
     private fun devices() {
