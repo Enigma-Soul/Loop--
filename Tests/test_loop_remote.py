@@ -75,12 +75,39 @@ class RemoteTests(unittest.TestCase):
                 ("ws://testserver/v1/sim/ws/watch", "watch"),
                 ("wss://testserver/v1/sim/ws/watch", "control"),
                 ("wss://testserver/v1/sim/ws/control/watch", "watch"),
+                ("wss://testserver/v1/sim/ws/paired", "control"),
+                ("ws://testserver/v1/sim/ws/paired", "watch"),
             ]:
                 with (
                     self.assertRaises(WebSocketDisconnect),
                     client.websocket_connect(url, headers=self.headers(role)),
                 ):
                     self.fail("unauthorized")
+
+    def test_paired_watch_is_read_only_and_scoped(self):
+        self.devices["other"] = {"token": "x" * 32, "roles": ["sim-watch"]}
+        self.credentials.write_text(json.dumps(self.devices), encoding="utf-8")
+        root = "wss://testserver/v1/sim/ws/"
+        with (
+            self.client() as client,
+            client.websocket_connect(
+                root + "watch", headers=self.headers("watch")
+            ) as watch,
+            client.websocket_connect(
+                root + "paired", headers=self.headers("watch")
+            ) as phone,
+        ):
+            self.assertEqual(phone.receive_json()["state"], "unknown")
+            watch.send_json({"type": "link", "state": "connected"})
+            self.assertEqual(phone.receive_json()["state"], "connected")
+            with client.websocket_connect(
+                root + "paired", headers=self.headers("other")
+            ) as other:
+                self.assertEqual(other.receive_json()["state"], "unknown")
+            phone.send_json({"type": "probe", "probe": {"probe_id": "blocked"}})
+            with self.assertRaises(WebSocketDisconnect) as closed:
+                phone.receive_json()
+            self.assertEqual(closed.exception.code, 1008)
 
     def test_websocket_push_reconnect_and_receipt(self):
         root = "wss://testserver/v1/sim/ws/"

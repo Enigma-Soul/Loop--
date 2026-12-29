@@ -292,6 +292,10 @@ def configure_loop(app, db, auth):
     async def control_socket(ws: WebSocket, watch_id: Identifier):
         await stream(ws, "control", watch_id)
 
+    @app.websocket("/v1/sim/ws/paired")
+    async def paired_socket(ws: WebSocket):
+        await stream(ws, "control", None)
+
     async def handle_watch(ws, device, frame, event):
         if frame.get("type") == "link" and frame.get("state") in (
             "connected",
@@ -327,7 +331,9 @@ def configure_loop(app, db, auth):
         if ws.url.scheme != "wss" or scheme.lower() != "bearer" or not token:
             await ws.close()
             return
-        verify = auth("sim-" + role)
+        # 共用令牌只能订阅令牌所属手表，不能指定其他设备或发送控制消息。
+        paired = role == "control" and watch is None
+        verify = auth("sim-watch" if paired else "sim-" + role)
         credential = HTTPAuthorizationCredentials(scheme=scheme, credentials=token)
         try:
             device = verify(credential)
@@ -365,6 +371,8 @@ def configure_loop(app, db, auth):
                     continue
                 frame = incoming.result()
                 if not isinstance(frame, dict) or verify(credential) != device:
+                    raise ValueError
+                if paired:
                     raise ValueError
                 if role == "watch":
                     await handle_watch(ws, device, frame, event)
