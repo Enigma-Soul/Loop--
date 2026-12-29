@@ -1,0 +1,305 @@
+diff --git a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
+--- a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
++++ b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
+@@ -5,6 +5,10 @@
+ //  Copyright © 2018 LoopKit Authors. All rights reserved.
+ //
+
++import SwiftUI
++import AVFoundation
++import VisionKit
++import Vision
+ import UIKit
+ import LoopKit
+ import LoopKitUI
+@@ -78,7 +82,7 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+         case .info:
+             return InfoRow.count
+         case .devices:
+-            return devicesDataSource.tableView(tableView, numberOfRowsInSection: section)
++            return devicesDataSource.tableView(tableView, numberOfRowsInSection: section) + 1
+         }
+     }
+
+@@ -110,6 +114,13 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+                 return cell!
+             }
+         case .devices:
++            if isServerRow(indexPath) {
++                let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
++                cell.textLabel?.text = "使用 Loop Server 远程连接"
++                cell.textLabel?.numberOfLines = 0
++                cell.accessoryType = .disclosureIndicator
++                return cell
++            }
+             return devicesDataSource.tableView(tableView, cellForRowAt: indexPath)
+         }
+     }
+@@ -137,7 +148,19 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+     }
+
+     public override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+-        return false
++        return isServerRow(indexPath)
++    }
++
++    // 远程入口放在末尾，保持蓝牙设备的行号与数据源一致。
++    private func isServerRow(_ indexPath: IndexPath) -> Bool {
++        indexPath.section == Section.devices.rawValue &&
++            indexPath.row == devicesDataSource.tableView(tableView, numberOfRowsInSection: indexPath.section)
++    }
++
++    public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        guard isServerRow(indexPath) else { return }
++        tableView.deselectRow(at: indexPath, animated: true)
++        navigationController?.pushViewController(UIHostingController(rootView: MiniMedServerStatus()), animated: true)
+     }
+
+     // MARK: - Navigation
+@@ -165,3 +188,246 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+     }
+
+ }
++
++private final class LinkRedirectPolicy: NSObject, URLSessionTaskDelegate {
++    func urlSession(_ session: URLSession, task: URLSessionTask,
++                    willPerformHTTPRedirection response: HTTPURLResponse,
++                    newRequest request: URLRequest,
++                    completionHandler: @escaping (URLRequest?) -> Void) {
++        completionHandler(nil)
++    }
++}
++
++private struct PairingScanner: UIViewControllerRepresentable {
++    let completion: (String?) -> Void
++
++    func makeCoordinator() -> Coordinator { Coordinator(completion) }
++
++    func makeUIViewController(context: Context) -> DataScannerViewController {
++        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
++        scanner.delegate = context.coordinator
++        return scanner
++    }
++
++    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
++        guard !scanner.isScanning else { return }
++        do {
++            try scanner.startScanning()
++        } catch {
++            DispatchQueue.main.async { completion(nil) }
++        }
++    }
++
++    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
++        scanner.stopScanning()
++    }
++
++    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
++        private var completion: ((String?) -> Void)?
++
++        init(_ completion: @escaping (String?) -> Void) {
++            self.completion = completion
++        }
++
++        func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
++                         allItems: [RecognizedItem]) {
++            for case .barcode(let code) in addedItems {
++                guard let value = code.payloadStringValue else { continue }
++                scanner.stopScanning()
++                completion?(value)
++                completion = nil
++                return
++            }
++        }
++
++        func dataScanner(_ scanner: DataScannerViewController,
++                         becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
++            completion?(nil)
++            completion = nil
++        }
++    }
++}
++
++private struct MiniMedServerStatus: View {
++    private struct Pairing {
++        let endpoint: URL
++        let token: String
++
++        init?(_ link: String, separateToken: String = "") {
++            guard link.utf8.count <= 4096,
++                  var parts = URLComponents(string: link),
++                  let scheme = parts.scheme, ["loopserver", "https", "wss"].contains(scheme),
++                  parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
++                  parts.query == nil, (1...65535).contains(parts.port ?? 443) else { return nil }
++            // 令牌放在链接片段中，只通过鉴权请求头发送。
++            if let fragment = parts.percentEncodedFragment {
++                guard separateToken.isEmpty, fragment.hasPrefix("token="),
++                      let value = String(fragment.dropFirst(6)).removingPercentEncoding else { return nil }
++                token = value
++            } else {
++                token = separateToken
++            }
++            guard (32...4096).contains(token.utf8.count),
++                  token.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
++            parts.fragment = nil
++            parts.scheme = "wss"
++            var path = parts.percentEncodedPath
++            while path.hasSuffix("/") { path.removeLast() }
++            parts.percentEncodedPath = path + "/v1/sim/ws/paired"
++            guard let url = parts.url else { return nil }
++            endpoint = url
++        }
++    }
++
++    @State private var scanning = false
++    @State private var link = ""
++    @State private var secret = ""
++    @State private var pairing: Pairing?
++    @State private var active = false
++    @State private var message = "尚未连接"
++
++    private struct Snapshot: Decodable {
++        let state: String
++        let age: Int?
++    }
++
++    private func connect(_ value: String, token: String = "") {
++        link = ""
++        secret = ""
++        guard let config = Pairing(value.trimmingCharacters(in: .whitespacesAndNewlines), separateToken: token) else {
++            message = "请检查配对链接或手表令牌"
++            return
++        }
++        pairing = config
++        active = true
++    }
++
++    private func scan() {
++        guard DataScannerViewController.isSupported else {
++            message = "此设备不支持扫码，请导入链接"
++            return
++        }
++        Task { @MainActor in
++            guard await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable else {
++                message = "相机不可用，请检查相机权限或导入链接"
++                return
++            }
++            scanning = true
++        }
++    }
++
++    var body: some View {
++        Form {
++            if active {
++                Button("断开连接") { active = false }
++            } else {
++                Section {
++                    Button("扫描手表配对二维码", action: scan)
++                }
++                Section {
++                    SecureField("粘贴配对链接或 HTTPS 服务链接", text: $link)
++                        .textInputAutocapitalization(.never)
++                        .autocorrectionDisabled()
++                    SecureField("手表令牌（配对链接可留空）", text: $secret)
++                        .textInputAutocapitalization(.never)
++                        .autocorrectionDisabled()
++                    Button("导入并连接") { connect(link, token: secret) }
++                        .disabled(link.isEmpty)
++                }
++            }
++            Section {
++                Text(message)
++                Text("仅显示手表与 RileyLink 的蓝牙连接。无法判断泵状态或给药结果，原有泵设置不变。")
++                    .font(.footnote)
++            }
++        }
++        .navigationTitle("Loop Server")
++        .sheet(isPresented: $scanning) {
++            NavigationStack {
++                PairingScanner { value in
++                    scanning = false
++                    if let value {
++                        connect(value)
++                    } else {
++                        message = "扫码失败，请重试或导入链接"
++                    }
++                }
++                .navigationTitle("扫描手表配对码")
++                .toolbar { Button("取消") { scanning = false } }
++            }
++        }
++        .task(id: active) {
++            guard active else {
++                pairing = nil
++                message = "未连接"
++                return
++            }
++            message = "正在建立 WSS 连接"
++            await subscribe()
++        }
++        .onDisappear {
++            active = false
++            pairing = nil
++            link = ""
++            secret = ""
++        }
++    }
++
++    @MainActor
++    private func subscribe() async {
++        let session = URLSession(configuration: .ephemeral, delegate: LinkRedirectPolicy(), delegateQueue: nil)
++        defer { session.invalidateAndCancel() }
++        guard let pairing else { return }
++        var request = URLRequest(url: pairing.endpoint, timeoutInterval: 12)
++        request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
++        var delay = 1
++        while !Task.isCancelled {
++            let socket = session.webSocketTask(with: request)
++            socket.maximumMessageSize = 4096
++            socket.resume()
++            do {
++                try await withTaskCancellationHandler(operation: {
++                    while !Task.isCancelled {
++                        let snapshot = try await receiveSnapshot(socket)
++                        try Task.checkCancellation()
++                        delay = 1
++                        if let age = snapshot.age, (0..<45).contains(age),
++                           ["connected", "disconnected"].contains(snapshot.state) {
++                            let label = snapshot.state == "connected" ? "已连接" : "未连接"
++                            let time = Date().formatted(date: .omitted, time: .standard)
++                            message = "上次推送 \(time) · \(age) 秒前上报\nRileyLink \(label)"
++                        } else {
++                            message = "连接未知，请在手表前台打开 Loop Watch"
++                        }
++                    }
++                }, onCancel: {
++                    socket.cancel(with: .goingAway, reason: nil)
++                })
++            } catch {
++                socket.cancel(with: .goingAway, reason: nil)
++                if Task.isCancelled { return }
++                if (socket.response as? HTTPURLResponse)?.statusCode == 403 {
++                    message = "手表令牌未获授权，请断开后重新配对"
++                    return
++                }
++                message = "WSS 已断开，连接状态未知，正在重试"
++                do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) } catch { return }
++                delay = min(delay * 2, 30)
++            }
++        }
++    }
++
++    private func receiveSnapshot(_ socket: URLSessionWebSocketTask) async throws -> Snapshot {
++        // 服务器定期推送快照，即使网络半断开也不能无限保留旧状态。
++        let watchdog = Task {
++            try await Task.sleep(nanoseconds: 35_000_000_000)
++            try Task.checkCancellation()
++            socket.cancel(with: .goingAway, reason: nil)
++        }
++        defer { watchdog.cancel() }
++        guard case .string(let text) = try await socket.receive() else {
++            throw URLError(.cannotDecodeContentData)
++        }
++        return try JSONDecoder().decode(Snapshot.self, from: Data(text.utf8))
++    }
++}
