@@ -1,6 +1,9 @@
 # Loop Server
 
-Loop Server 是一个 Python WSS 和 HTTPS 服务，用于接收和回送台架测试探针。它还提供独立运行的 Nightscout 桥接服务，可将标准化读数持久化排队后写入 Nightscout。
+Loop Server 在 iPhone 和手表之间转发端到端加密的 RileyLink 台架会话，保留原有的模拟探针和状态订阅。独立的 Nightscout 桥接服务可将标准化读数持久化排队后写入 Nightscout。
+
+> [!WARNING]
+> 远程链路能够产生真实的设备通信。仅使用与人体断开的独立台架或模拟设备。网络回执无法证明泵端执行结果。
 
 ## 本地启动
 
@@ -29,11 +32,20 @@ uv run python main.py loop --cert dev.pem --key dev-key.pem --credentials loop-c
 
 使用单进程运行。把 `deploy/loop-upgrade.conf` 放在 Nginx 的 `http` 作用域，`deploy/loop-server.conf` 放在目标 HTTPS 站点的 `server` 作用域。调整上游证书路径，执行 `nginx -t` 后重新加载。Nightscout 继续使用原有 HTTPS 路由。
 
+### RileyLink 远程连接
+
+iPhone 连接 `/v1/sim/ws/bridge/phone`，手表连接 `/v1/sim/ws/bridge/watch`。两端在 WSS 握手中共用同一个 `sim-watch` 令牌，无需创建控制端令牌。服务器按凭据匹配，每组只接受一部手机和一块手表。首次连接还需在两端核对校验码，之后客户端验证已保存的对端身份。
+
+服务器只处理在线连接、心跳和帧边界。握手后转发不超过 2048 字节的加密二进制帧。待发送队列最多 8 帧，等待超过 750 毫秒或任何一端断开时结束会话。设备通信不写入探针数据库，重连后不会补发。
+
+### 旧版探针和状态订阅
+
 握手时发送 Bearer 请求头，每帧为不超过 4096 字节的 JSON 文本。手表 ID 从手表令牌解析，控制端的订阅路径需指定相同 ID。
 
 | 客户端 | 路径 | 角色 |
 | --- | --- | --- |
 | Watch | `/v1/sim/ws/watch` | `sim-watch` |
+| 已配对的状态订阅 | `/v1/sim/ws/paired` | `sim-watch` |
 | iOS | `/v1/sim/ws/control/{watch_id}` | `sim-control` |
 
 - 手表在状态变化时立即发送 `{"type":"link","state":"connected"}` 或 `disconnected`，每 15 秒重报。

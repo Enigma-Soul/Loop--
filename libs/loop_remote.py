@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from libs.nightscout import Nightscout, NightscoutError
+from libs.paired_link import configure_paired_link
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
 bearer = HTTPBearer(auto_error=False)
@@ -95,6 +96,7 @@ def create_app(service: str, db: Path, credentials: Path) -> FastAPI:
 
     if service == "loop":
         configure_loop(app, db, auth)
+        configure_paired_link(app, auth)
     elif nightscout is not None:
         configure_bridge(app, db, auth, nightscout)
     else:
