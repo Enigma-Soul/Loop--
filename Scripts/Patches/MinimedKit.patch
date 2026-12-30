@@ -1,0 +1,33 @@
+diff --git a/MinimedKit/PumpManager/MinimedPumpManager.swift b/MinimedKit/PumpManager/MinimedPumpManager.swift
+index 4e3c7e9..62b8560 100644
+--- a/MinimedKit/PumpManager/MinimedPumpManager.swift
++++ b/MinimedKit/PumpManager/MinimedPumpManager.swift
+@@ -59,3 +59,3 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+
+-        let deviceProvider = RileyLinkBluetoothDeviceProvider(autoConnectIDs: connectionManagerState.autoConnectIDs)
++        let deviceProvider = LoopServerProvider(saved: connectionManagerState)
+
+diff --git a/MinimedKitUI/MinimedPumpManager+UI.swift b/MinimedKitUI/MinimedPumpManager+UI.swift
+index 84df190..605c57e 100644
+--- a/MinimedKitUI/MinimedPumpManager+UI.swift
++++ b/MinimedKitUI/MinimedPumpManager+UI.swift
+@@ -32,2 +32,3 @@ extension MinimedPumpManager: @retroactive PumpManagerUI {
+                 let nextViewController = navVC.storyboard?.instantiateViewController(identifier: "RileyLinkSetup") as! RileyLinkSetupTableViewController
++                nextViewController.allowsLoopServer = true
+                 navVC.pushViewController(nextViewController, animated: true)
+diff --git a/MinimedKitUI/Views/MinimedPumpSettingsView.swift b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
+index 69c2cc7..3bc4c54 100644
+--- a/MinimedKitUI/Views/MinimedPumpSettingsView.swift
++++ b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
+@@ -14,2 +14,3 @@ import RileyLinkKit
+ import RileyLinkBLEKit
++import RileyLinkKitUI
+
+@@ -91,2 +92,7 @@ struct MinimedPumpSettingsView: View {
+                 }
++                if let provider = rileyLinkListDataSource.rileyLinkPumpManager.rileyLinkDeviceProvider as? LoopServerProvider {
++                    NavigationLink(destination: LoopServerSetupView(provider: provider)) {
++                        Text("使用 Loop Server 远程连接")
++                    }
++                }
+             }

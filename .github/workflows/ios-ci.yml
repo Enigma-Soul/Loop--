@@ -63,6 +63,14 @@ jobs:
             git submodule status -- "$module" >/dev/null
             git -C "$module" apply "$patch"
           done
+      - name: Check Loop Server pairing against watch fixtures
+        working-directory: workspace
+        run: |
+          xcrun swiftc -swift-version 5 \
+            RileyLinkKit/RileyLinkBLEKit/LoopLink{Cipher,Pairing}.swift \
+            Loop/Scripts/Tests/LoopLink/main.swift \
+            -o "$RUNNER_TEMP/loop-link-tests"
+          "$RUNNER_TEMP/loop-link-tests"
       - name: Identify Xcode toolchain
         id: toolchain
         run: |

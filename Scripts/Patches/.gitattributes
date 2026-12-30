@@ -1,0 +1,2 @@
+# Xcode 工程文件用制表符缩进，统一差异中的前导空格是上下文标记。
+RileyLinkKit.patch text eol=lf whitespace=-space-before-tab
