@@ -3643,6 +3643,7 @@
 			files = (
 			);
 			inputFileListPaths = (
+				"$(SRCROOT)/Scripts/LoopPluginInputs.xcfilelist",
 			);
 			inputPaths = (
 			);

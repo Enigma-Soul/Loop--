@@ -1,0 +1,205 @@
+import CryptoKit
+// 独立编译时为原框架中依赖 umbrella header 的源文件提供 Foundation。
+@_exported import Foundation
+
+// 只在 macOS 的独立测试进程中替换网络和外设。设备、命令会话、响应解码仍使用构建中的真实实现。
+private final class SimulatedSocket: LoopLinkSocket {
+    typealias Message = URLSessionWebSocketTask.Message
+    let response: URLResponse? = nil
+    let identity: P256.KeyAgreement.PrivateKey
+    let id: UUID
+    private let drop: Bool
+    private var input = [Message]()
+    private var reader: ((Result<Message, Error>) -> Void)?
+    private var fromPhone: SymmetricKey?
+    private var toPhone: SymmetricKey?
+    private var received: UInt64 = 0
+    private var sent: UInt64 = 0
+    private var nextID = 1
+    private var pending: Int?
+    private var running = false
+    private(set) var operations: [String] = []
+
+    init(_ identity: P256.KeyAgreement.PrivateKey, id: UUID, drop: Bool) {
+        self.identity = identity
+        self.id = id
+        self.drop = drop
+    }
+
+    func resume() { enqueue(.string("joined")) }
+
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        reader = nil
+    }
+
+    private func enqueue(_ message: Message) {
+        if let reader {
+            self.reader = nil
+            reader(.success(message))
+        } else {
+            input.append(message)
+        }
+    }
+
+    func read(_ completion: @escaping @Sendable (Result<Message, Error>) -> Void) {
+        precondition(reader == nil)
+        if input.isEmpty { reader = completion }
+        else { completion(.success(input.removeFirst())) }
+    }
+
+    func write(_ message: Message, _ completion: @escaping @Sendable (Error?) -> Void) {
+        do {
+            if case .data(let data) = message {
+                if fromPhone == nil { try handshake(data) }
+                else { try receive(data) }
+            }
+            completion(nil)
+        } catch {
+            completion(error)
+        }
+    }
+
+    private func handshake(_ request: Data) throws {
+        let remote = try P256.KeyAgreement.PublicKey(x963Representation: Data(request.suffix(65)))
+        let shared = try identity.sharedSecretFromKeyAgreement(with: remote)
+        let response = Data([1]) + SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+            + identity.publicKey.x963Representation
+        func key(_ name: String) -> SymmetricKey {
+            shared.x963DerivedSymmetricKey(using: SHA256.self,
+                sharedInfo: Data("LoopLink/1/\(name)".utf8) + request + response, outputByteCount: 32)
+        }
+        fromPhone = key("phone")
+        toPhone = key("watch")
+        enqueue(.data(response))
+    }
+
+    private func emit(_ message: LoopLinkFrame) throws {
+        let data = try JSONEncoder().encode(message)
+        let aad = withUnsafeBytes(of: sent.bigEndian) { Data($0) }
+        let box = try AES.GCM.seal(data, using: toPhone!, authenticating: aad)
+        sent += 1
+        enqueue(.data(Data([2]) + box.combined!))
+    }
+
+    private func receive(_ data: Data) throws {
+        let box = try AES.GCM.SealedBox(combined: Data(data.dropFirst()))
+        let aad = withUnsafeBytes(of: received.bigEndian) { Data($0) }
+        let text = try AES.GCM.open(box, using: fromPhone!, authenticating: aad)
+        let frame = try JSONDecoder().decode(LoopLinkFrame.self, from: text)
+        received += 1
+        switch frame.kind {
+        case "accept":
+            try emit(LoopLinkFrame(kind: "ready", device: id, ble: "ble_rfspy 2.1",
+                                   radio: "subg_rfspy 2.3", orange: false))
+        case "ping":
+            try emit(LoopLinkFrame(kind: "pong"))
+        case "ack":
+            precondition(pending == frame.id)
+            pending = nil
+            nextID += 1
+        case "request":
+            precondition(frame.id == nextID && pending == nil && frame.data != nil)
+            pending = nextID
+            let operation = frame.op!
+            operations.append(operation)
+            var value = Data()
+            switch operation {
+            case "begin": precondition(!running); running = true
+            case "end": precondition(running); running = false
+            case "battery": value = Data([76])
+            case "rssi": value = Data([UInt8(bitPattern: -48)])
+            case "radio":
+                precondition(running)
+                if drop && operations.count > 9 { throw LoopLinkError.disconnected }
+                switch frame.data!.first {
+                case 14: value = Data([0xdd]) + Data(repeating: 0, count: 16)
+                case 9: value = Data([0xdd, 7])
+                case 4: value = Data([0xdd])
+                case 3, 5: value = Data([0xdd, 0x80, 1, 0x42])
+                default: fatalError("意外的模拟操作")
+                }
+            default: fatalError("未知操作")
+            }
+            try emit(LoopLinkFrame(kind: "reply", id: nextID, data: value, ok: true))
+        default: fatalError("未知帧")
+        }
+    }
+}
+
+func testDeviceSession() throws {
+    let id = UUID()
+    let local = RileyLinkConnectionState(autoConnectIDs: [UUID().uuidString])
+    precondition(RileyLinkConnectionState(rawValue: local.rawValue) == local)
+    var remote = RileyLinkConnectionState(autoConnectIDs: [])
+    remote.loopServerID = id
+    precondition(RileyLinkConnectionState(rawValue: remote.rawValue) == remote)
+    var invalid = local.rawValue
+    invalid["loopServerID"] = id.uuidString
+    precondition(RileyLinkConnectionState(rawValue: invalid) == nil)
+    let key = P256.KeyAgreement.PrivateKey()
+    var saved = try LoopLinkPairing(link: "https://example.invalid", token: String(repeating: "x", count: 32))
+    saved.deviceID = id
+    saved.watchKey = key.publicKey.x963Representation
+    var sockets: [SimulatedSocket] = []
+    let channel = LoopLinkTransport(pairing: saved) { request in
+        precondition(request.url?.fragment == nil && request.url?.query == nil)
+        let socket = SimulatedSocket(key, id: id, drop: sockets.isEmpty)
+        sockets.append(socket)
+        return socket
+    }
+    defer { channel.stop() }
+    let ready = DispatchSemaphore(value: 0)
+    var last: LoopLinkTransport.Ready?
+    channel.update = { update in
+        if case .ready(let connection) = update {
+            last = connection
+            ready.signal()
+        }
+    }
+    channel.start()
+    precondition(ready.wait(timeout: .now() + 10) == .success)
+    let first = last!
+    expectFailure { try channel.request("battery", epoch: first.epoch, stamp: LoopLinkFrame.now - 2000) }
+    expectFailure { try channel.request("battery", epoch: first.epoch, stamp: LoopLinkFrame.now + 10000) }
+    precondition(sockets[0].operations.isEmpty)
+    let device = LoopServerDevice(first, transport: channel)
+    let done = DispatchSemaphore(value: 0)
+    var previous: CommandSession?
+    device.updateBatteryLevel()
+    device.readRSSI()
+    device.runSession(withName: "模拟外设") { session in
+        session.assertOnSessionQueue()
+        previous = session
+        do {
+            let stats = try session.getRileyLinkStatistics()
+            precondition(stats.packetRxCount == 0)
+            let register = try session.readRegister(.pktlen)
+            precondition(register == 7)
+            let sample = Data([0x42])
+            try session.send(sample, onChannel: 0, timeout: 1)
+            let reply = try session.sendAndListen(sample, repeatCount: 0, timeout: 1, retryCount: 0)
+            let packet = try session.listen(onChannel: 0, timeout: 1)
+            precondition(reply.data == sample && packet?.data == sample)
+        } catch { fatalError("模拟会话失败 \(error)") }
+    }
+    device.getStatus { status in
+        precondition(status.battery == 76 && device.rssi == -48)
+        done.signal()
+    }
+    precondition(done.wait(timeout: .now() + 10) == .success)
+    precondition(sockets[0].operations == ["battery", "rssi", "begin", "radio", "radio", "radio", "radio", "radio", "end"])
+    device.runSession(withName: "模拟回传中断") { session in
+        expectFailure { try previous!.readRegister(.pktlen) }
+        precondition(sockets[0].operations.last == "begin")
+        expectFailure { try session.getRileyLinkStatistics() }
+        done.signal()
+    }
+    precondition(done.wait(timeout: .now() + 10) == .success)
+    precondition(ready.wait(timeout: .now() + 10) == .success)
+    precondition(first.epoch != last!.epoch)
+    expectFailure { try channel.request("battery", epoch: first.epoch) }
+    precondition(sockets.count == 2 && sockets[1].operations.isEmpty)
+    let battery = try channel.request("battery", epoch: last!.epoch)
+    precondition(battery == Data([76]) && sockets[1].operations == ["battery"])
+    print("Loop Server device session, interruption and stale-session checks passed")
+}

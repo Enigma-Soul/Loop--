@@ -4,7 +4,7 @@
 
 ## 开发与发布
 
-本仓库基于 [LoopKit/Loop](https://github.com/LoopKit/Loop)。原有 OrangeLink 连接保留，WSS 页面仅显示手表连接状态。
+本仓库基于 [LoopKit/Loop](https://github.com/LoopKit/Loop)。MiniMed 支持本机蓝牙直连，也可以通过 Loop Server 使用手表连接的 RileyLink 或 OrangeLink。两种连接互斥。
 
 | 分支 | 用途 |
 | --- | --- |
@@ -12,6 +12,18 @@
 | `develop` | 日常开发和测试。临时分支使用 `feat/*`、`fix/*`、`test/*` |
 | [loop-watch](https://github.com/Enigma-Soul/Loop--/tree/loop-watch) | 独立的 OPPO Watch 客户端 |
 | [loop-server](https://github.com/Enigma-Soul/Loop--/tree/loop-server) | 独立的服务器 |
+
+### 台架配对
+
+> [!WARNING]
+> 远程链路可以触发真实设备通信，仅供与人体断开的独立台架测试。系统挂起应用或网络中断都可能使会话失效。请勿用于连接人体的设备。
+
+1. 使用支持远程会话的服务器和手表版本。在手表连接蓝牙设备，等待固件读取完成，再打开「设置 → 手机配对」。
+2. 在 iPhone 添加 MiniMed 泵的 RileyLink 设置页，点击「设备」下的「使用 Loop Server 远程连接」。已有本机直连时，先断开直连。
+3. 扫描手表二维码，或导入配对链接。使用纯 HTTPS 服务链接时需单独填写手表令牌。手机不显示已保存的地址和令牌。
+4. 首次配对时核对两端校验码并分别确认。看到固件信息后，返回设备列表继续设置。后续通过已保存的身份重新连接。
+
+连接中断后不会将旧指令转交给新会话，也不会自动切到本地蓝牙。若提示结果未知，请勿重复发送，独立核对记录后再在手表上选择「核对通信」。要恢复本机直连，请在手机上选择「退出远程连接」。重新配对前还需在手表上选择「解除配对」。
 
 ### iOS 构建
 

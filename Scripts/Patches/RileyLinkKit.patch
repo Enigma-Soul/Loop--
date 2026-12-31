@@ -18,10 +18,10 @@ index 7ab034f..6b891a1 100644
      let responseType: PeripheralManager.ResponseType
 diff --git a/RileyLinkBLEKit/LoopLinkCipher.swift b/RileyLinkBLEKit/LoopLinkCipher.swift
 new file mode 100644
-index 0000000..04220eb
+index 0000000..178bd95
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkCipher.swift
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,95 @@
 +import Foundation
 +import CryptoKit
 +
@@ -88,8 +88,15 @@ index 0000000..04220eb
 +}
 +
 +struct LoopLinkFrame: Codable {
++    static var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
++
++    static func isFresh(_ stamp: Int64) -> Bool {
++        let current = now
++        return stamp > current - 2000 && stamp <= current + 2000
++    }
++
 +    let kind: String
-+    var stamp = Int64(Date().timeIntervalSince1970 * 1000)
++    var stamp = LoopLinkFrame.now
 +    var id: Int?
 +    var op: String?
 +    var data: Data?
@@ -106,8 +113,7 @@ index 0000000..04220eb
 +
 +    static func decode(_ data: Data, using cipher: LoopLinkCipher) throws -> Self {
 +        let frame = try JSONDecoder().decode(Self.self, from: cipher.open(data))
-+        let now = Int64(Date().timeIntervalSince1970 * 1000)
-+        guard (now - 2000...now + 2000).contains(frame.stamp) else { throw LoopLinkError.expired }
++        guard isFresh(frame.stamp) else { throw LoopLinkError.expired }
 +        return frame
 +    }
 +}
@@ -194,10 +200,10 @@ index 0000000..eedf61c
 +}
 diff --git a/RileyLinkBLEKit/LoopLinkTransport.swift b/RileyLinkBLEKit/LoopLinkTransport.swift
 new file mode 100644
-index 0000000..7dd742b
+index 0000000..dc8247f
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkTransport.swift
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,327 @@
 +import Foundation
 +import CryptoKit
 +
@@ -205,6 +211,24 @@ index 0000000..7dd742b
 +    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
 +                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
 +        completionHandler(nil)
++    }
++}
++
++protocol LoopLinkSocket: AnyObject {
++    var response: URLResponse? { get }
++    func resume()
++    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
++    func read(_ completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)
++    func write(_ message: URLSessionWebSocketTask.Message, _ completion: @escaping @Sendable (Error?) -> Void)
++}
++
++extension URLSessionWebSocketTask: LoopLinkSocket {
++    func read(_ completion: @escaping @Sendable (Result<Message, Error>) -> Void) {
++        receive(completionHandler: completion)
++    }
++
++    func write(_ message: Message, _ completion: @escaping @Sendable (Error?) -> Void) {
++        send(message, completionHandler: completion)
 +    }
 +}
 +
@@ -242,7 +266,8 @@ index 0000000..7dd742b
 +    private let wire = DispatchQueue(label: "org.loopremote.LoopLink.wire")
 +    private let urlSession = URLSession(configuration: .ephemeral, delegate: LoopLinkRedirectPolicy(), delegateQueue: nil)
 +    private var pairing: LoopLinkPairing
-+    private var socket: URLSessionWebSocketTask?
++    private let makeSocket: ((URLRequest) -> LoopLinkSocket)?
++    private var socket: LoopLinkSocket?
 +    private var timer: DispatchSourceTimer?
 +    private var retry: DispatchWorkItem?
 +    private var backoff = 1
@@ -258,14 +283,15 @@ index 0000000..7dd742b
 +    private var stopped = false
 +    var update: ((Update) -> Void)?
 +
-+    init(pairing: LoopLinkPairing) {
++    init(pairing: LoopLinkPairing, makeSocket: ((URLRequest) -> LoopLinkSocket)? = nil) {
 +        self.pairing = pairing
++        self.makeSocket = makeSocket
 +    }
 +
 +    deinit {
 +        timer?.cancel()
 +        retry?.cancel()
-+        socket?.cancel()
++        socket?.cancel(with: .goingAway, reason: nil)
 +        urlSession.invalidateAndCancel()
 +    }
 +
@@ -295,8 +321,14 @@ index 0000000..7dd742b
 +        guard !stopped, socket == nil else { return }
 +        var request = URLRequest(url: pairing.endpoint, timeoutInterval: 15)
 +        request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
-+        let task = urlSession.webSocketTask(with: request)
-+        task.maximumMessageSize = 2048
++        let task: LoopLinkSocket
++        if let makeSocket {
++            task = makeSocket(request)
++        } else {
++            let webSocket = urlSession.webSocketTask(with: request)
++            webSocket.maximumMessageSize = 2048
++            task = webSocket
++        }
 +        socket = task
 +        lastMessage = Date()
 +        update?(.status("正在连接 Loop Server"))
@@ -350,8 +382,8 @@ index 0000000..7dd742b
 +        }
 +    }
 +
-+    private func receive(_ task: URLSessionWebSocketTask) {
-+        task.receive { [weak self, weak task] result in
++    private func receive(_ task: LoopLinkSocket) {
++        task.read { [weak self, weak task] result in
 +            guard let self, let task else { return }
 +            self.wire.async {
 +                guard self.socket === task else { return }
@@ -389,8 +421,8 @@ index 0000000..7dd742b
 +        }
 +    }
 +
-+    private func send(_ message: URLSessionWebSocketTask.Message, to task: URLSessionWebSocketTask) {
-+        task.send(message) { [weak self, weak task] error in
++    private func send(_ message: URLSessionWebSocketTask.Message, to task: LoopLinkSocket) {
++        task.write(message) { [weak self, weak task] error in
 +            guard let self, let task, error != nil else { return }
 +            self.wire.async {
 +                if self.socket === task { self.disconnect("发送失败") }
@@ -472,22 +504,23 @@ index 0000000..7dd742b
 +    }
 +
 +    func request(_ op: String, epoch expected: UUID, data: Data = Data(), timeout: TimeInterval = 2,
++                 stamp: Int64 = LoopLinkFrame.now,
 +                 valid: @escaping (Data) -> Bool = { _ in true }) throws -> Data {
 +        dispatchPrecondition(condition: .notOnQueue(wire))
-+        let limit = min(timeout, 120)
-+        guard limit > 0, timeout <= 120 else { throw LoopLinkError.invalid }
-+        let until = Date().addingTimeInterval(limit + 3)
++        guard timeout > 0, timeout <= 120 else { throw LoopLinkError.invalid }
++        let until = Date().addingTimeInterval(timeout + 3)
 +        let call = try wire.sync { () throws -> Pending in
 +            guard !stopped, pending == nil, epoch == expected,
 +                  Date().timeIntervalSince(lastAuthenticated) < 20 else { throw LoopLinkError.disconnected }
++            guard LoopLinkFrame.isFresh(stamp) else { throw LoopLinkError.expired }
 +            let call = Pending(nextID, deadline: until, valid: valid)
-+            try send(LoopLinkFrame(kind: "request", id: nextID, op: op, data: data,
-+                                   timeout: Int(ceil(limit * 1000))))
++            try send(LoopLinkFrame(kind: "request", stamp: stamp, id: nextID, op: op, data: data,
++                                   timeout: Int(ceil(timeout * 1000))))
 +            pending = call
 +            nextID += 1
 +            return call
 +        }
-+        if call.finished.wait(timeout: .now() + limit + 3) == .timedOut {
++        if call.finished.wait(timeout: .now() + timeout + 3) == .timedOut {
 +            try wire.sync {
 +                if pending === call {
 +                    disconnect("设备响应超时")
@@ -500,19 +533,27 @@ index 0000000..7dd742b
 +}
 diff --git a/RileyLinkBLEKit/LoopServerDevice.swift b/RileyLinkBLEKit/LoopServerDevice.swift
 new file mode 100644
-index 0000000..a255fcb
+index 0000000..235ac92
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerDevice.swift
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,251 @@
 +import Foundation
 +import CoreBluetooth
 +import LoopKit
 +
 +// 复用原有 Command/Response 编解码，禁止把中继收包或蓝牙写成功当成无线响应。
-+struct LoopLinkCommandChannel: RileyLinkCommandChannel {
++final class LoopLinkCommandChannel: RileyLinkCommandChannel {
 +    let queue: DispatchQueue
-+    let transport: LoopLinkTransport
-+    let epoch: UUID?
++    private let transport: LoopLinkTransport
++    private var epoch: UUID?
++
++    init(queue: DispatchQueue, transport: LoopLinkTransport, epoch: UUID?) {
++        self.queue = queue
++        self.transport = transport
++        self.epoch = epoch
++    }
++
++    func invalidate() { epoch = nil }
 +
 +    func writeCommand<C: Command>(_ command: C, timeout: TimeInterval,
 +                                  responseType: PeripheralManager.ResponseType) throws -> C.ResponseType {
@@ -533,6 +574,7 @@ index 0000000..a255fcb
 +            guard let response = decode(raw) else { throw LoopLinkError.invalid }
 +            return response
 +        } catch {
++            invalidate()
 +            throw RileyLinkDeviceError.commandsBlocked
 +        }
 +    }
@@ -595,21 +637,33 @@ index 0000000..a255fcb
 +
 +    public func runSession(withName name: String, _ block: @escaping (CommandSession) -> Void) {
 +        let link = status.value.connection
++        let stamp = LoopLinkFrame.now
 +        queue.async {
-+            let channel = LoopLinkCommandChannel(queue: self.queue, transport: self.transport, epoch: link?.epoch)
-+            block(CommandSession(manager: channel, responseType: link?.ble.responseType ?? .single,
-+                                 firmwareVersion: link?.radio ?? .unknown))
++            // 一组命令独占无线设备，避免在连续命令之间插入空闲监听。
++            var active: LoopLinkTransport.Ready?
++            if let link, self.status.value.connection?.epoch == link.epoch,
++               (try? self.transport.request("begin", epoch: link.epoch, stamp: stamp)) != nil {
++                active = link
++            }
++            let channel = LoopLinkCommandChannel(queue: self.queue, transport: self.transport, epoch: active?.epoch)
++            defer {
++                channel.invalidate()
++                if let active { _ = try? self.transport.request("end", epoch: active.epoch) }
++            }
++            block(CommandSession(manager: channel, responseType: active?.ble.responseType ?? .single,
++                                 firmwareVersion: active?.radio ?? .unknown))
 +        }
 +    }
 +
 +    private func perform(_ operation: String, _ data: Data = Data(), done: @escaping (Data?) -> Void = { _ in }) {
 +        let generation = status.value.connection?.epoch
++        let stamp = LoopLinkFrame.now
 +        queue.async {
 +            guard let generation, self.status.value.connection?.epoch == generation else {
 +                done(nil)
 +                return
 +            }
-+            let value = try? self.transport.request(operation, epoch: generation, data: data)
++            let value = try? self.transport.request(operation, epoch: generation, data: data, stamp: stamp)
 +            done(self.status.value.connection?.epoch == generation ? value : nil)
 +        }
 +    }
@@ -736,10 +790,10 @@ index 0000000..a255fcb
 +}
 diff --git a/RileyLinkBLEKit/LoopServerProvider.swift b/RileyLinkBLEKit/LoopServerProvider.swift
 new file mode 100644
-index 0000000..3436401
+index 0000000..4757ff4
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerProvider.swift
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,230 @@
 +import Foundation
 +import Combine
 +import LoopKit
@@ -869,10 +923,12 @@ index 0000000..3436401
 +            checkCode = nil
 +            let device = LoopServerDevice(link, transport: channel)
 +            let preferences = state.mutate { $0.device = device }
-+            binding = link.id
-+            var saved = RileyLinkConnectionState(autoConnectIDs: [])
-+            saved.loopServerID = link.id
-+            delegate?.rileylinkDeviceProvider(self, didChange: saved)
++            if binding != link.id {
++                binding = link.id
++                var saved = RileyLinkConnectionState(autoConnectIDs: [])
++                saved.loopServerID = link.id
++                delegate?.rileylinkDeviceProvider(self, didChange: saved)
++            }
 +            device.setTick(preferences.tick)
 +            device.listen(preferences.idle)
 +            device.updateBatteryLevel()
@@ -918,9 +974,10 @@ index 0000000..3436401
 +    }
 +
 +    public func getDevices(_ completion: @escaping ([RileyLinkDevice]) -> Void) {
-+        if usingServer {
++        let selection = state.value
++        if selection.remote {
 +            callbacks.async {
-+                if let device = self.state.value.device { completion([device]) }
++                if let device = selection.device, self.state.value.device === device, device.isConnected { completion([device]) }
 +                else { completion([]) }
 +            }
 +        } else {

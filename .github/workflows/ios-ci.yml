@@ -63,12 +63,15 @@ jobs:
             git submodule status -- "$module" >/dev/null
             git -C "$module" apply "$patch"
           done
-      - name: Check Loop Server pairing against watch fixtures
+      - name: Test Loop Server pairing and simulated device sessions
         working-directory: workspace
         run: |
-          xcrun swiftc -swift-version 5 \
-            RileyLinkKit/RileyLinkBLEKit/LoopLink{Cipher,Pairing}.swift \
-            Loop/Scripts/Tests/LoopLink/main.swift \
+          xcrun swiftc -swift-version 5 -emit-module -emit-library -static -module-name LoopKit \
+            LoopKit/LoopKit/{UnfairLock,Locked}.swift \
+            -emit-module-path "$RUNNER_TEMP/LoopKit.swiftmodule" -o "$RUNNER_TEMP/libLoopKit.a"
+          xcrun swiftc -swift-version 5 -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lLoopKit \
+            RileyLinkKit/Common/{Data,TimeInterval,OSLog,LocalizedString}.swift \
+            RileyLinkKit/RileyLinkBLEKit/*.swift Loop/Scripts/Tests/LoopLink/*.swift \
             -o "$RUNNER_TEMP/loop-link-tests"
           "$RUNNER_TEMP/loop-link-tests"
       - name: Identify Xcode toolchain

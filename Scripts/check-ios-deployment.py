@@ -10,7 +10,31 @@ def version(value):
     return (parts + (0, 0, 0))[:3]
 
 
+def check_plugins(app):
+    # 同时检查清单和实际构建产物，避免静默漏装整个插件或只拷贝部分嵌套框架。
+    manifest = Path(__file__).with_name("LoopPluginInputs.xcfilelist")
+    inputs = manifest.read_text().splitlines()
+    expected = {Path(line).stem for line in inputs if line.endswith(".loopplugin")}
+    # TrollStore 重签后的 Payload 只包含 Loop.app，仍需按清单逐个验证。
+    built = {path.stem for path in app.parent.glob("*.loopplugin")}
+    if not expected or (built and built != expected):
+        raise ValueError(
+            f"Plugin list mismatch: missing {expected - built}, unexpected {built - expected}"
+        )
+    frameworks = app / "Frameworks"
+    required = {frameworks / f"{name}.framework" for name in expected}
+    nested = app.parent.glob("*.loopplugin/Frameworks/*.framework")
+    required.update(frameworks / path.name for path in nested)
+    for bundle in sorted(required.union(frameworks.glob("*.framework"))):
+        with (bundle / "Info.plist").open("rb") as handle:
+            executable = bundle / plistlib.load(handle)["CFBundleExecutable"]
+        if not executable.is_file() or not executable.stat().st_size:
+            raise ValueError(f"Missing framework executable: {executable}")
+    print(f"Verified {len(expected)} plugins and their embedded frameworks")
+
+
 def check_bundle(app, minimum):
+    check_plugins(app)
     checked = 0
     for plist_path in sorted(app.rglob("Info.plist")):
         bundle = plist_path.parent
