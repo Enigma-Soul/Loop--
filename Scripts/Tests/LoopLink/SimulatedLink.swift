@@ -141,12 +141,12 @@ func testDeviceSession() throws {
     saved.deviceID = id
     saved.watchKey = key.publicKey.x963Representation
     var sockets: [SimulatedSocket] = []
-    let channel = LoopLinkTransport(pairing: saved) { request in
+    let channel = LoopLinkTransport(pairing: saved, makeSocket: { request in
         precondition(request.url?.fragment == nil && request.url?.query == nil)
         let socket = SimulatedSocket(key, id: id, drop: sockets.isEmpty)
         sockets.append(socket)
         return socket
-    }
+    })
     defer { channel.stop() }
     let ready = DispatchSemaphore(value: 0)
     var last: LoopLinkTransport.Ready?
@@ -162,12 +162,14 @@ func testDeviceSession() throws {
     expectFailure { try channel.request("battery", epoch: first.epoch, stamp: LoopLinkFrame.now - 2000) }
     expectFailure { try channel.request("battery", epoch: first.epoch, stamp: LoopLinkFrame.now + 10000) }
     precondition(sockets[0].operations.isEmpty)
-    let device = LoopServerDevice(first, transport: channel)
+    let queue = DispatchQueue(label: "org.loopremote.tests.session")
+    let device = LoopServerDevice(first, transport: channel, queue: queue)
     let done = DispatchSemaphore(value: 0)
     var previous: CommandSession?
     device.updateBatteryLevel()
     device.readRSSI()
     device.runSession(withName: "模拟外设") { session in
+        dispatchPrecondition(condition: .onQueue(queue))
         session.assertOnSessionQueue()
         previous = session
         do {
@@ -188,18 +190,36 @@ func testDeviceSession() throws {
     }
     precondition(done.wait(timeout: .now() + 10) == .success)
     precondition(sockets[0].operations == ["battery", "rssi", "begin", "radio", "radio", "radio", "radio", "radio", "end"])
+    let releasePrevious = DispatchSemaphore(value: 0)
+    var previousFinished = false
     device.runSession(withName: "模拟回传中断") { session in
         expectFailure { try previous!.readRegister(.pktlen) }
         precondition(sockets[0].operations.last == "begin")
         expectFailure { try session.getRileyLinkStatistics() }
         done.signal()
+        // 在新连接就绪前不退出旧回调，复现两代会话短暂重叠。
+        precondition(releasePrevious.wait(timeout: .now() + 15) == .success)
+        previousFinished = true
     }
     precondition(done.wait(timeout: .now() + 10) == .success)
     precondition(ready.wait(timeout: .now() + 10) == .success)
     precondition(first.epoch != last!.epoch)
     expectFailure { try channel.request("battery", epoch: first.epoch) }
     precondition(sockets.count == 2 && sockets[1].operations.isEmpty)
-    let battery = try channel.request("battery", epoch: last!.epoch)
-    precondition(battery == Data([76]) && sockets[1].operations == ["battery"])
+    let replacement = LoopServerDevice(last!, transport: channel, queue: queue)
+    replacement.updateBatteryLevel()
+    replacement.runSession(withName: "重连后读取") { session in
+        dispatchPrecondition(condition: .onQueue(queue))
+        precondition(previousFinished)
+        let register = try? session.readRegister(.pktlen)
+        precondition(register == 7)
+    }
+    replacement.getStatus { status in
+        precondition(status.battery == 76)
+        done.signal()
+    }
+    releasePrevious.signal()
+    precondition(done.wait(timeout: .now() + 10) == .success)
+    precondition(sockets[1].operations == ["battery", "begin", "radio", "end"])
     print("Loop Server device session, interruption and stale-session checks passed")
 }

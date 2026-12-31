@@ -83,6 +83,11 @@ jobs:
       - name: Restore compiler and package caches
         if: github.ref_type != 'tag'
         id: cache
+        # 恢复仅用于加速。下载卡住时保留剩余时间给正常编译和产物校验。
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '3'
         uses: actions/cache/restore@v5
         with:
           path: |

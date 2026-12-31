@@ -200,10 +200,10 @@ index 0000000..eedf61c
 +}
 diff --git a/RileyLinkBLEKit/LoopLinkTransport.swift b/RileyLinkBLEKit/LoopLinkTransport.swift
 new file mode 100644
-index 0000000..dc8247f
+index 0000000..4b7abd6
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkTransport.swift
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,330 @@
 +import Foundation
 +import CryptoKit
 +
@@ -267,6 +267,7 @@ index 0000000..dc8247f
 +    private let urlSession = URLSession(configuration: .ephemeral, delegate: LoopLinkRedirectPolicy(), delegateQueue: nil)
 +    private var pairing: LoopLinkPairing
 +    private let makeSocket: ((URLRequest) -> LoopLinkSocket)?
++    private let savePairing: (LoopLinkPairing) throws -> Void
 +    private var socket: LoopLinkSocket?
 +    private var timer: DispatchSourceTimer?
 +    private var retry: DispatchWorkItem?
@@ -283,9 +284,11 @@ index 0000000..dc8247f
 +    private var stopped = false
 +    var update: ((Update) -> Void)?
 +
-+    init(pairing: LoopLinkPairing, makeSocket: ((URLRequest) -> LoopLinkSocket)? = nil) {
++    init(pairing: LoopLinkPairing, makeSocket: ((URLRequest) -> LoopLinkSocket)? = nil,
++         savePairing: @escaping (LoopLinkPairing) throws -> Void = { try $0.store() }) {
 +        self.pairing = pairing
 +        self.makeSocket = makeSocket
++        self.savePairing = savePairing
 +    }
 +
 +    deinit {
@@ -466,7 +469,7 @@ index 0000000..dc8247f
 +                var verified = pairing
 +                verified.watchKey = cipher.peer
 +                verified.deviceID = id
-+                try verified.store()
++                try savePairing(verified)
 +                pairing = verified
 +            }
 +            let newEpoch = UUID()
@@ -533,10 +536,10 @@ index 0000000..dc8247f
 +}
 diff --git a/RileyLinkBLEKit/LoopServerDevice.swift b/RileyLinkBLEKit/LoopServerDevice.swift
 new file mode 100644
-index 0000000..235ac92
+index 0000000..ec0c682
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerDevice.swift
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,252 @@
 +import Foundation
 +import CoreBluetooth
 +import LoopKit
@@ -595,12 +598,13 @@ index 0000000..235ac92
 +    }
 +
 +    private let status = Locked(Status())
-+    private let queue = DispatchQueue(label: "org.loopremote.LoopLink.session")
++    private let queue: DispatchQueue
 +    private let transport: LoopLinkTransport
 +    public let peripheralIdentifier: UUID
 +
-+    init(_ connection: LoopLinkTransport.Ready, transport: LoopLinkTransport) {
++    init(_ connection: LoopLinkTransport.Ready, transport: LoopLinkTransport, queue: DispatchQueue) {
 +        self.transport = transport
++        self.queue = queue
 +        self.peripheralIdentifier = connection.id
 +        super.init()
 +        status.mutate { $0.connection = connection }
@@ -790,10 +794,10 @@ index 0000000..235ac92
 +}
 diff --git a/RileyLinkBLEKit/LoopServerProvider.swift b/RileyLinkBLEKit/LoopServerProvider.swift
 new file mode 100644
-index 0000000..4757ff4
+index 0000000..fe6ba9b
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerProvider.swift
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,231 @@
 +import Foundation
 +import Combine
 +import LoopKit
@@ -921,7 +925,8 @@ index 0000000..4757ff4
 +            message = "请核对手表上显示的校验码"
 +        case .ready(let link):
 +            checkCode = nil
-+            let device = LoopServerDevice(link, transport: channel)
++            // PumpOps 要求本地设备和每次重连生成的远端设备共享同一串行会话队列。
++            let device = LoopServerDevice(link, transport: channel, queue: local.sessionQueue)
 +            let preferences = state.mutate { $0.device = device }
 +            if binding != link.id {
 +                binding = link.id
