@@ -25,6 +25,7 @@ internal class LinkService : Service() {
     var task = "空闲"
     var message = "未连接"
     val bluetooth = BluetoothCheck(this, { id, name, rssi -> found?.invoke(id, name, rssi) }, ::updateLink)
+    val bridge by lazy { WatchBridge(ConnectionStore(this), bluetooth) { changed?.invoke() } }
     val link get() = when {
         bluetooth.ready -> selected
         bluetooth.connectingOrConnected -> "连接中"
@@ -59,6 +60,7 @@ internal class LinkService : Service() {
         if (target == config) return
         config = target
         stream.start(target)
+        bridge.update(config, address)
     }
 
     fun choose(id: String, name: String) {
@@ -70,6 +72,7 @@ internal class LinkService : Service() {
 
     fun disconnect() {
         handler.removeCallbacks(retry)
+        bridge.stop()
         prefs.edit().clear().apply()
         if (bluetooth.connectingOrConnected || bluetooth.scanning) bluetooth.stop()
         else updateLink("未连接")
@@ -95,6 +98,7 @@ internal class LinkService : Service() {
         }
         if (reported != bluetooth.ready) {
             reported = bluetooth.ready
+            bridge.update(config, address)
             stream.report()
         }
         changed?.invoke()
@@ -102,6 +106,7 @@ internal class LinkService : Service() {
 
     override fun onDestroy() {
         stream.stop()
+        bridge.stop()
         bluetooth.stop()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()

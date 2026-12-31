@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -14,7 +16,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
-import java.util.UUID
+import org.loopremote.watch.RadioLink.Action
+import org.loopremote.watch.RadioLink.Field
 
 @SuppressLint("MissingPermission")
 internal class BluetoothCheck(private val context: Context, private val found: (String, String, Int) -> Unit, private val onStatus: (String) -> Unit) {
@@ -24,13 +27,14 @@ internal class BluetoothCheck(private val context: Context, private val found: (
     private var gatt: BluetoothGatt? = null
     private var timeout: Runnable? = null
     private var generation = 0
-    var ready = false
+    private var port: AndroidRadio? = null
+    var radio: RadioLink? = null
         private set
+    var info: RadioLink.Info? = null
+        private set
+    val ready get() = info != null
 
-    // 与 iOS RileyLinkBLEKit 的主服务和数据、响应计数特征一致。
-    private val service = ParcelUuid.fromString("0235733B-99C5-4197-B856-69219C2A3845")
-    private val data = UUID.fromString("C842E849-5028-42E2-867C-016ADADA9155")
-    private val responseCount = UUID.fromString("6E6C7910-B89E-43A5-A0FE-50C5E2B81F4A")
+    private val service = ParcelUuid(AndroidRadio.MAIN)
 
     private val devices = mutableMapOf<String, BluetoothDevice>()
     val connectingOrConnected get() = gatt != null
@@ -136,17 +140,75 @@ internal class BluetoothCheck(private val context: Context, private val found: (
                         finish("服务发现失败（$status）")
                         return@post
                     }
-                    val link = connection.getService(service.uuid)
-                    if (link == null || link.getCharacteristic(data) == null ||
-                        link.getCharacteristic(responseCount) == null) {
+                    val io = AndroidRadio(connection)
+                    if (!io.supports(Field.DATA) || !io.supports(Field.COUNT) || !io.supports(Field.BLE)) {
                         finish("缺少 RileyLink 主服务或特征")
                         return@post
                     }
                     timeout?.let(main::removeCallbacks)
                     timeout = null
-                    ready = true
-                    onStatus("已连接")
+                    port = io
+                    onStatus("正在读取设备固件")
+                    radio = RadioLink(io, { version ->
+                        info = version
+                        onStatus("已连接")
+                    }, ::finish)
+                    radio?.start()
                 }
+            }
+
+            private fun dispatch(connection: BluetoothGatt, run: (AndroidRadio, RadioLink) -> Unit) {
+                main.post {
+                    if (generation != revision || connection !== gatt) return@post
+                    run(port ?: return@post, radio ?: return@post)
+                }
+            }
+
+            override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                dispatch(g) { _, link ->
+                    link.completed(Field.MTU, Action.WRITE, byteArrayOf(), status == BluetoothGatt.GATT_SUCCESS)
+                }
+            }
+
+            override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
+                dispatch(g) { _, link ->
+                    link.completed(Field.RSSI, Action.READ, byteArrayOf(rssi.toByte()), status == BluetoothGatt.GATT_SUCCESS)
+                }
+            }
+
+            override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+                dispatch(g) { io, link ->
+                    val field = io.field(descriptor.characteristic) ?: return@dispatch
+                    link.completed(field, Action.SUBSCRIBE, byteArrayOf(),
+                        status == BluetoothGatt.GATT_SUCCESS && descriptor.uuid == AndroidRadio.CCCD)
+                }
+            }
+
+            override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+                dispatch(g) { io, link ->
+                    link.completed(io.field(ch) ?: return@dispatch, Action.WRITE, byteArrayOf(),
+                        status == BluetoothGatt.GATT_SUCCESS)
+                }
+            }
+
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+            override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+                onCharacteristicRead(g, ch, ch.value?.clone() ?: byteArrayOf(), status)
+            }
+
+            override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+                dispatch(g) { io, link ->
+                    link.completed(io.field(ch) ?: return@dispatch, Action.READ, value, status == BluetoothGatt.GATT_SUCCESS)
+                }
+            }
+
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+            override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
+                onCharacteristicChanged(g, ch, ch.value?.clone() ?: byteArrayOf())
+            }
+
+            override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
+                dispatch(g) { io, link -> link.notified(io.field(ch) ?: return@dispatch, value) }
             }
         }
         try {
@@ -186,7 +248,10 @@ internal class BluetoothCheck(private val context: Context, private val found: (
     }
 
     private fun release() {
-        ready = false
+        info = null
+        radio?.close()
+        radio = null
+        port = null
         devices.clear()
         generation++
         timeout?.let(main::removeCallbacks)

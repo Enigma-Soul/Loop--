@@ -3,6 +3,7 @@ package org.loopremote.watch
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
+import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.WindowManager
@@ -30,6 +31,7 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     private var pairingDialog: Dialog? = null
+    private var confirmation: AlertDialog? = null
     private var service: LinkService? = null
     private var bound = false
     private val binding = object : ServiceConnection {
@@ -93,7 +95,27 @@ class MainActivity : Activity() {
         val current = service ?: return
         server.text = current.server
         link.text = current.link
-        task.text = current.task
+        task.text = current.bridge.message ?: current.task
+        val code = current.bridge.checkCode
+        if (code == null) {
+            confirmation?.dismiss()
+        } else if (confirmation == null && visible && !isFinishing) {
+            pairingDialog?.dismiss()
+            confirmation = AlertDialog.Builder(this)
+                .setTitle("核对手机")
+                .setMessage("$code\n仅在两端一致且设备与人体断开时允许台架通信。")
+                .setPositiveButton("一致") { _, _ -> current.bridge.approve(code) }
+                .setNegativeButton("拒绝") { _, _ -> current.bridge.stop() }
+                .setCancelable(false)
+                .create().apply {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    setOnDismissListener {
+                        confirmation = null
+                        if (current.bridge.checkCode != code) render()
+                    }
+                    show()
+                }
+        }
         if (page != Page.DEVICES) return
         scanStatus.text = if (current.bluetooth.ready) current.link else current.message
         refreshAction.text = if (current.bluetooth.connectingOrConnected || current.remembered)
@@ -166,6 +188,18 @@ class MainActivity : Activity() {
         screen(Page.SETTINGS, "设置")
         row("服务设置") { configure() }
         row("手机配对") { showPairingCode() }
+        row("解除配对") {
+            AlertDialog.Builder(this).setMessage("断开远程连接并清除手机授权？")
+                .setPositiveButton("解除") { _, _ -> service?.bridge?.forget() }
+                .setNegativeButton("取消", null).show()
+        }
+        if (service?.bridge?.needsReview == true) {
+            row("核对通信") {
+                AlertDialog.Builder(this).setMessage("上次发送结果未知。请独立核对设备记录，切勿重复发送。确认已核对？")
+                    .setPositiveButton("已核对") { _, _ -> service?.bridge?.reviewed(); home() }
+                    .setNegativeButton("取消", null).show()
+            }
+        }
         row("蓝牙设备") { devices() }
         row("停止后台") {
             stopService(Intent(this, LinkService::class.java))
@@ -176,6 +210,8 @@ class MainActivity : Activity() {
 
     private fun showPairingCode() {
         val target = connection ?: return configure()
+        if (service?.bluetooth?.ready == true) service?.bridge?.allowPairing()
+        else Toast.makeText(this, "远程配对需先连接蓝牙设备", Toast.LENGTH_SHORT).show()
         val link = target.endpoint.trimEnd('/').replaceFirst("https://", "loopserver://") +
             "#token=" + Uri.encode(target.simulator)
         // 圆屏内接正方形，保留二维码白边并按整数像素绘制。
@@ -211,7 +247,17 @@ class MainActivity : Activity() {
         image.postDelayed(close, 60_000)
     }
 
+    private var visible = false
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        render()
+    }
+
     override fun onPause() {
+        visible = false
+        confirmation?.dismiss()
         pairingDialog?.dismiss()
         super.onPause()
     }

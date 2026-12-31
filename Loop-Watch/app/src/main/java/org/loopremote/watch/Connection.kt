@@ -51,17 +51,56 @@ internal class ConnectionStore(context: Context) {
     }
 
     fun load(): Connection? {
-        val encrypted = preferences.getString("encrypted", null) ?: return null
-        val bytes = Base64.decode(encrypted, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        return Connection.fromJson(cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString())
+        return read("encrypted")?.let { Connection.fromJson(it) }
     }
 
     fun save(connection: Connection) {
+        write("encrypted", connection.toJson())
+    }
+
+    fun binding(target: Connection, device: String): Binding? {
+        val entry = read("binding")?.let(::JSONObject) ?: return null
+        if (device != entry.getString("device") || Connection.fromJson(entry.getString("origin")) != target) return null
+        return Binding(
+            LinkIdentity.load(entry.getString("private"), entry.getString("public")),
+            entry.getString("phone"),
+            entry.getString("id")
+        )
+    }
+
+    fun bind(target: Connection, device: String, binding: Binding) {
+        val entry = JSONObject().put("origin", target.toJson()).put("device", device)
+            .put("private", binding.identity.privateKey)
+            .put("public", java.util.Base64.getEncoder().encodeToString(binding.identity.publicKey))
+            .put("phone", binding.phone).put("id", binding.id)
+        write("binding", entry.toString())
+    }
+
+    fun forget() = preferences.edit().remove("binding").commit()
+
+    // 断电或网络中断后仍须区分未确认的发送与未发送。
+    val uncertain get() = preferences.getBoolean("uncertain", false)
+    fun markUncertain(value: Boolean): Boolean {
+        if (preferences.edit().putBoolean("uncertain", value).commit()) return true
+        // commit 失败时内存值也可能已经改变，保持本进程和下次启动都尽量锁定。
+        preferences.edit().putBoolean("uncertain", true).apply()
+        return false
+    }
+
+    private fun read(name: String): String? {
+        val encrypted = preferences.getString(name, null) ?: return null
+        val bytes = Base64.decode(encrypted, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        if (name == "binding") cipher.updateAAD(name.encodeToByteArray())
+        return cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
+    }
+
+    private fun write(name: String, value: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.iv + cipher.doFinal(connection.toJson().encodeToByteArray())
-        check(preferences.edit().putString("encrypted", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
+        if (name == "binding") cipher.updateAAD(name.encodeToByteArray())
+        val encrypted = cipher.iv + cipher.doFinal(value.encodeToByteArray())
+        check(preferences.edit().putString(name, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
     }
 }
