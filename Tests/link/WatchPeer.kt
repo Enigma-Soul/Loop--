@@ -185,6 +185,7 @@ private fun runTest(root: File, port: Int) {
             check(socket.next() == "joined")
             var code: String? = null
             var cut = false
+            var delayed = false
             val session = BridgeConversation(binding, sim.radio, sim.info, System::currentTimeMillis, sim::now,
                 send = { data ->
                     // 分别在读取和模拟写入已完成、手机尚未收到回复时断开。
@@ -203,6 +204,12 @@ private fun runTest(root: File, port: Int) {
                 while (!cut) {
                     val event = socket.next()
                     if (event == WebSocket.NORMAL_CLOSURE) break
+                    // 手机首个请求读取电量。让它在接收队列中超过两秒，保持密文和两端时钟不变。
+                    val hold = round == 0 && session.connected && !delayed
+                    if (hold) {
+                        delayed = true
+                        Thread.sleep(2200)
+                    }
                     session.receive(event as ByteArray)
                     code?.let {
                         check(round == 0 && binding == null)
@@ -210,8 +217,10 @@ private fun runTest(root: File, port: Int) {
                         session.approve(it)
                     }
                     sim.pump()
+                    if (hold) check(sim.battery == 0 && sim.writes == 0)
                 }
                 check(session.connected && binding != null && cut)
+                check(delayed == (round == 0))
                 check(sim.battery == round + 1 && sim.rssi == round + 2)
                 check(sim.writes == round + 2)
             } finally {
@@ -220,7 +229,7 @@ private fun runTest(root: File, port: Int) {
             check(sim.uncertain == (round == 1))
         }
     }
-    println("手表通过，一次配对，两次会话，模拟写入 3 次，读写各丢失 1 次回复，无重放，最后一次未确认状态保留")
+    println("手表通过，一次配对，两次会话，过期请求未到达蓝牙，模拟写入 3 次，读写各丢失 1 次回复，无重放，最后一次未确认状态保留")
 }
 
 fun main(args: Array<String>) {

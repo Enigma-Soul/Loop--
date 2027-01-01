@@ -162,7 +162,12 @@ private func run(directory: URL, port: Int) throws {
         guard saved == nil, record.privateKey == pairing.privateKey, record.watchKey?.count == 65 else {
             fail("重复保存或配对身份不符")
         }
-        saved = record
+        let restored = try JSONDecoder().decode(LoopLinkPairing.self, from: JSONEncoder().encode(record))
+        guard restored.watchKey == record.watchKey, restored.privateKey == pairing.privateKey,
+              restored.endpoint == pairing.endpoint, restored.token == pairing.token else {
+            fail("恢复后的配对记录不一致")
+        }
+        saved = restored
     })
     channel.update = { [weak channel] update in
         switch update {
@@ -189,6 +194,13 @@ private func run(directory: URL, port: Int) throws {
     channel.start()
     waitFor(ready, "首次配对", seconds: 25)
     guard let first = current.value else { fail("首次连接未就绪") }
+    // 手表延迟处理本次请求，应明确报告未执行，后续同一会话仍可正常读取。
+    do {
+        _ = try channel.request("battery", epoch: first.epoch, timeout: 4)
+        fail("过期读取未被拒绝")
+    } catch LoopLinkError.unavailable {
+        print("超过两秒的请求已被手表拒绝")
+    } catch { fail("过期读取错误类型不符") }
     let original = LoopServerDevice(first, transport: channel, queue: queue)
     device.value = original
     checkStatus(original)

@@ -54,7 +54,7 @@ jobs:
       # 分别检出固定版本，只编译通信模块。测试不使用应用凭据或真实蓝牙。
       - uses: actions/checkout@v5
         with:
-          ref: 58b912528a24b390de88ddb84856966aa4499e3e
+          ref: b3ac17fdb86ac34e25194ecdcd7dc8f7f7216699
           path: peers/ios
           sparse-checkout: Scripts/Patches
           persist-credentials: false
