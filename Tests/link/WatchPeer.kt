@@ -90,6 +90,9 @@ private class Socket(client: HttpClient, uri: URI, token: String) : WebSocket.Li
 private class Sim : RadioLink.Port {
     var battery = 0
     var rssi = 0
+    var writes = 0
+    var uncertain = false
+        private set
     lateinit var info: RadioLink.Info
     val radio = RadioLink(this, { info = it }, { error(it) })
     private val callbacks = ArrayDeque<() -> Unit>()
@@ -97,6 +100,21 @@ private class Sim : RadioLink.Port {
     override fun now() = System.nanoTime() / 1_000_000
     override fun supports(field: Field) = field !in setOf(Field.LED, Field.NAME, Field.ORANGE_RX, Field.ORANGE_TX)
     override fun schedule(ms: Long, callback: (() -> Unit)?) {}
+
+    fun markUncertain(value: Boolean): Boolean {
+        check(value != uncertain)
+        uncertain = value
+        return true
+    }
+
+    // 此进程没有 Android 蓝牙实现。只接受测试约定的单字节样本，在内存中回送。
+    private fun echo(frame: ByteArray): ByteArray {
+        val twoWay = frame[1].toInt() == 5
+        check(uncertain && frame.size == (if (twoWay) 15 else 9) && frame.last() == 0x42.toByte())
+        check(writes < 3 && twoWay == (writes == 1))
+        writes++
+        return if (twoWay) byteArrayOf(50, 1, frame.last()) else byteArrayOf()
+    }
 
     override fun begin(field: Field, action: Action, value: ByteArray): Boolean {
         callbacks.add {
@@ -113,13 +131,13 @@ private class Sim : RadioLink.Port {
                 }
                 Field.DATA -> if (action == Action.READ) reply else {
                     check(action == Action.WRITE && value[0].toInt() == value.size - 1)
-                    // 只模拟固件查询、统计、寄存器读取与接收，禁止发射。
                     reply = byteArrayOf(0xdd.toByte()) + when (value[1].toInt()) {
                         2 -> "subg_rfspy 2.3".encodeToByteArray()
                         14 -> ByteArray(16)
                         9 -> byteArrayOf(7)
                         3 -> byteArrayOf(50, 1, 0x42)
-                        else -> error("仅允许模拟读取")
+                        4, 5 -> echo(value)
+                        else -> error("模拟端口拒绝未定义操作")
                     }
                     byteArrayOf()
                 }
@@ -162,14 +180,15 @@ private fun runTest(root: File, port: Int) {
     sim.pump()
     var binding: Binding? = null
     repeat(2) { round ->
+        check(!sim.uncertain)
         Socket(client, uri, token).use { socket ->
             check(socket.next() == "joined")
             var code: String? = null
             var cut = false
             val session = BridgeConversation(binding, sim.radio, sim.info, System::currentTimeMillis, sim::now,
                 send = { data ->
-                    // 第二次 RSSI 已在模拟端口读取，丢弃这次响应并切断连接。
-                    if (round == 0 && sim.rssi == 2) {
+                    // 分别在读取和模拟写入已完成、手机尚未收到回复时断开。
+                    if ((round == 0 && sim.rssi == 2) || (round == 1 && sim.writes == 3)) {
                         cut = true
                         socket.close()
                     } else socket.send(data)
@@ -177,7 +196,7 @@ private fun runTest(root: File, port: Int) {
                 },
                 prompt = { code = it },
                 persist = { check(round == 0 && binding == null); binding = it },
-                markUncertain = { error("拒绝任何发射") },
+                markUncertain = sim::markUncertain,
                 failed = { error("手表发送失败") })
             try {
                 socket.send(session.hello)
@@ -192,14 +211,16 @@ private fun runTest(root: File, port: Int) {
                     }
                     sim.pump()
                 }
-                check(session.connected && binding != null && cut == (round == 0))
+                check(session.connected && binding != null && cut)
                 check(sim.battery == round + 1 && sim.rssi == round + 2)
+                check(sim.writes == round + 2)
             } finally {
                 session.close()
             }
+            check(sim.uncertain == (round == 1))
         }
     }
-    println("手表通过：仅首次配对，两次会话，电量读取 2 次，RSSI 读取 3 次，丢失 1 次回包，没有重放")
+    println("手表通过，一次配对，两次会话，模拟写入 3 次，读写各丢失 1 次回复，无重放，最后一次未确认状态保留")
 }
 
 fun main(args: Array<String>) {

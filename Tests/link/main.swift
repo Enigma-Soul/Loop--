@@ -86,7 +86,7 @@ private func checkStatus(_ device: LoopServerDevice) {
 
 private func checkSession(_ device: LoopServerDevice, queue: DispatchQueue) {
     let done = DispatchSemaphore(value: 0)
-    device.runSession(withName: "模拟外设只读验证") { session in
+    device.runSession(withName: "内存模拟外设验证") { session in
         dispatchPrecondition(condition: .onQueue(queue))
         do {
             let stats = try session.getRileyLinkStatistics()
@@ -95,11 +95,36 @@ private func checkSession(_ device: LoopServerDevice, queue: DispatchQueue) {
                   stats.spiSyncFailureCount == 0 else { fail("统计数据非零") }
             guard try session.readRegister(.pktlen) == 7 else { fail("寄存器值不符") }
             guard try session.listen(onChannel: 0, timeout: 1)?.data == Data([0x42]) else { fail("监听结果不符") }
-        } catch { fail("模拟外设读取失败 \(error)") }
+            let sample = Data([0x42])
+            try session.send(sample, onChannel: 0, timeout: 1)
+            let echo = try session.sendAndListen(sample, repeatCount: 0, timeout: 1, retryCount: 0)
+            guard echo.data == sample else { fail("内存回送内容不符") }
+        } catch { fail("模拟外设收发失败 \(error)") }
         // 等待 runSession 的 defer 完成 end，避免和下一次请求重叠。
         queue.async { done.signal() }
     }
-    waitFor(done, "只读会话", seconds: 28)
+    waitFor(done, "模拟会话", seconds: 28)
+}
+
+private func expectBlocked(_ step: String, _ operation: () throws -> Void) {
+    do {
+        try operation()
+        fail("\(step)意外成功")
+    } catch RileyLinkDeviceError.commandsBlocked {
+        return
+    } catch { fail("\(step)错误类型不符") }
+}
+
+private func checkLostWriteReply(_ device: LoopServerDevice, queue: DispatchQueue) {
+    let done = DispatchSemaphore(value: 0)
+    device.runSession(withName: "模拟写入丢包") { session in
+        expectBlocked("未收到回复的写入") {
+            try session.send(Data([0x42]), onChannel: 0, timeout: 1)
+        }
+        expectBlocked("中断后的查询") { _ = try session.getRileyLinkStatistics() }
+        queue.async { done.signal() }
+    }
+    waitFor(done, "未确认模拟写入")
 }
 
 private func expectDisconnect(_ channel: LoopLinkTransport, epoch: UUID, step: String) {
@@ -179,11 +204,12 @@ private func run(directory: URL, port: Int) throws {
     let replacement = LoopServerDevice(next, transport: channel, queue: queue)
     device.value = replacement
     checkStatus(replacement)
+    checkLostWriteReply(replacement, queue: queue)
     device.value = nil
     channel.stop()
     session.finishTasksAndInvalidate()
     waitFor(tls.closed, "关闭连接")
-    print("LoopLink 回环配对、只读会话、异步通知、断线重连与旧会话隔离通过")
+    print("LoopLink 回环配对、内存收发、异步通知、读写中断、重连与旧会话隔离通过")
 }
 
 let arguments = CommandLine.arguments

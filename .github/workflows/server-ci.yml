@@ -80,7 +80,7 @@ jobs:
           python-version: '3.12'
           enable-cache: false
       - run: uv sync --locked
-      - name: Compile the iOS transport and read-only test client
+      - name: Compile the iOS transport and loopback client
         run: |
           git -C peers/workspace submodule update --init --depth 1 -- LoopKit RileyLinkKit
           git -C peers/workspace/RileyLinkKit apply "$PWD/peers/ios/Scripts/Patches/RileyLinkKit.patch"
@@ -99,7 +99,7 @@ jobs:
           kotlinc -jvm-target 17 -classpath "$RUNNER_TEMP/json.jar" -include-runtime -d "$RUNNER_TEMP/watch.jar" \
             peers/watch/Loop-Watch/app/src/main/java/org/loopremote/watch/{BridgeConversation,RadioLink,LinkCipher}.kt \
             Tests/link/WatchPeer.kt
-      - name: Test pairing, read-only requests, lost replies and reconnection on localhost
+      - name: Test pairing, simulated I/O, lost replies and reconnection on localhost
         run: |
           export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           uv run --no-sync python -m Tests.link.loopback "$RUNNER_TEMP/phone" "$RUNNER_TEMP/watch.jar:$RUNNER_TEMP/json.jar"
