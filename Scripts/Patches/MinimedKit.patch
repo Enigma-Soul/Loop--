@@ -16,14 +16,54 @@ index 84df190..605c57e 100644
 +                nextViewController.allowsLoopServer = true
                  navVC.pushViewController(nextViewController, animated: true)
 diff --git a/MinimedKitUI/Views/MinimedPumpSettingsView.swift b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
-index 69c2cc7..3bc4c54 100644
+index 69c2cc7..b1df679 100644
 --- a/MinimedKitUI/Views/MinimedPumpSettingsView.swift
 +++ b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
 @@ -14,2 +14,3 @@ import RileyLinkKit
  import RileyLinkBLEKit
 +import RileyLinkKitUI
 
-@@ -91,2 +92,7 @@ struct MinimedPumpSettingsView: View {
+@@ -70,20 +71,23 @@ struct MinimedPumpSettingsView: View {
+                 ForEach(rileyLinkListDataSource.devices, id: \.peripheralIdentifier) { device in
+-                    Toggle(isOn: rileyLinkListDataSource.autoconnectBinding(for: device)) {
+-                        HStack {
+-                            Text(device.name ?? "Unknown")
+-                            Spacer()
+-
+-                            if rileyLinkListDataSource.autoconnectBinding(for: device).wrappedValue {
+-                                if device.isConnected {
+-                                    Text(formatRSSI(rssi:device.rssi)).foregroundColor(.secondary)
+-                                } else {
+-                                    Image(systemName: "wifi.exclamationmark")
+-                                        .imageScale(.large)
+-                                        .foregroundColor(guidanceColors.warning)
+-                                }
++                    let selection = rileyLinkListDataSource.autoconnectBinding(for: device)
++                    let label = HStack {
++                        Text(device.name ?? "Unknown")
++                        Spacer()
++                        if selection.wrappedValue {
++                            if device.isConnected {
++                                Text(formatRSSI(rssi: device.rssi)).foregroundColor(.secondary)
++                            } else {
++                                Image(systemName: "wifi.exclamationmark")
++                                    .imageScale(.large)
++                                    .foregroundColor(guidanceColors.warning)
+                             }
+                         }
+-                        .contentShape(Rectangle())
+-                        .onTapGesture {
+-                            handleRileyLinkSelection(device)
++                    }
++                    .contentShape(Rectangle())
++                    if device is LoopServerDevice {
++                        Button { handleRileyLinkSelection(device) } label: { label }
++                            .foregroundStyle(.primary)
++                    } else {
++                        Toggle(isOn: selection) {
++                            label.onTapGesture { handleRileyLinkSelection(device) }
+                         }
+@@ -91,2 +95,7 @@ struct MinimedPumpSettingsView: View {
                  }
 +                if let provider = rileyLinkListDataSource.rileyLinkPumpManager.rileyLinkDeviceProvider as? LoopServerProvider {
 +                    NavigationLink(destination: LoopServerSetupView(provider: provider)) {

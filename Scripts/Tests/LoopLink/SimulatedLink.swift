@@ -126,6 +126,23 @@ private final class SimulatedSocket: LoopLinkSocket {
     }
 }
 
+private func checkEvents(_ device: LoopServerDevice, epoch: UUID, queue: DispatchQueue) {
+    let tick = DispatchSemaphore(value: 0)
+    let observer = NotificationCenter.default.addObserver(forName: .DeviceTimerDidTick,
+                                                         object: device, queue: nil) { _ in
+        dispatchPrecondition(condition: .onQueue(queue))
+        tick.signal()
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    // 模拟经过主队列后才到达的过期事件，以及重连前的事件。
+    device.receive(epoch: epoch, operation: "tick", data: Data(), stamp: LoopLinkFrame.now - 2000)
+    device.receive(epoch: UUID(), operation: "tick", data: Data(), stamp: LoopLinkFrame.now)
+    queue.sync {}
+    precondition(tick.wait(timeout: .now()) == .timedOut)
+    device.receive(epoch: epoch, operation: "tick", data: Data(), stamp: LoopLinkFrame.now)
+    precondition(tick.wait(timeout: .now() + 3) == .success)
+}
+
 func testDeviceSession() throws {
     let id = UUID()
     let local = RileyLinkConnectionState(autoConnectIDs: [UUID().uuidString])
@@ -164,6 +181,7 @@ func testDeviceSession() throws {
     precondition(sockets[0].operations.isEmpty)
     let queue = DispatchQueue(label: "org.loopremote.tests.session")
     let device = LoopServerDevice(first, transport: channel, queue: queue)
+    checkEvents(device, epoch: first.epoch, queue: queue)
     let done = DispatchSemaphore(value: 0)
     var previous: CommandSession?
     device.updateBatteryLevel()

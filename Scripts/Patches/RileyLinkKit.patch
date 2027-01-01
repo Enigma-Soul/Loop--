@@ -200,7 +200,7 @@ index 0000000..eedf61c
 +}
 diff --git a/RileyLinkBLEKit/LoopLinkTransport.swift b/RileyLinkBLEKit/LoopLinkTransport.swift
 new file mode 100644
-index 0000000..4b7abd6
+index 0000000..75245dc
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkTransport.swift
 @@ -0,0 +1,330 @@
@@ -246,7 +246,7 @@ index 0000000..4b7abd6
 +        case status(String)
 +        case confirm(String)
 +        case ready(Ready)
-+        case event(UUID, String, Data)
++        case event(UUID, String, Data, Int64)
 +    }
 +
 +    private final class Pending {
@@ -485,7 +485,7 @@ index 0000000..4b7abd6
 +            guard let operation = frame.op, let value = frame.data, value.count <= 512 else {
 +                throw LoopLinkError.invalid
 +            }
-+            update?(.event(epoch, operation, value))
++            update?(.event(epoch, operation, value, frame.stamp))
 +        case "reply":
 +            guard let pending, frame.id == pending.id, let ok = frame.ok,
 +                  Date() <= pending.deadline else { throw LoopLinkError.invalid }
@@ -536,7 +536,7 @@ index 0000000..4b7abd6
 +}
 diff --git a/RileyLinkBLEKit/LoopServerDevice.swift b/RileyLinkBLEKit/LoopServerDevice.swift
 new file mode 100644
-index 0000000..ec0c682
+index 0000000..6375267
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerDevice.swift
 @@ -0,0 +1,252 @@
@@ -749,11 +749,11 @@ index 0000000..ec0c682
 +        }
 +    }
 +
-+    func receive(epoch: UUID, operation: String, data: Data) {
-+        let received = Date()
++    func receive(epoch: UUID, operation: String, data: Data, stamp: Int64) {
 +        queue.async {
++            // 主队列和设备队列都可能等待，不能在其中任何一处重新计算消息的起始时间。
 +            guard let link = self.status.value.connection, link.epoch == epoch,
-+                  Date().timeIntervalSince(received) < 3 else { return }
++                  LoopLinkFrame.isFresh(stamp) else { return }
 +            switch operation {
 +            case "tick":
 +                NotificationCenter.default.post(name: .DeviceTimerDidTick, object: self)
@@ -794,13 +794,16 @@ index 0000000..ec0c682
 +}
 diff --git a/RileyLinkBLEKit/LoopServerProvider.swift b/RileyLinkBLEKit/LoopServerProvider.swift
 new file mode 100644
-index 0000000..fe6ba9b
+index 0000000..6d49f5e
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerProvider.swift
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,250 @@
 +import Foundation
 +import Combine
 +import LoopKit
++#if os(iOS)
++import UIKit
++#endif
 +
 +// 两种路径互斥。远端掉线时保持原来的设备选择，不自动切换到另一台蓝牙设备。
 +public final class LoopServerProvider: NSObject, RileyLinkDeviceProvider, RileyLinkDeviceProviderDelegate, ObservableObject {
@@ -822,6 +825,7 @@ index 0000000..fe6ba9b
 +    @Published public private(set) var checkCode: String?
 +    public var usingServer: Bool { state.value.remote }
 +    public var connected: Bool { state.value.device?.isConnected == true }
++    public var canRestorePairing: Bool { usingServer && binding != nil && transport == nil }
 +
 +    public init(saved: RileyLinkConnectionState) {
 +        binding = saved.loopServerID
@@ -830,13 +834,13 @@ index 0000000..fe6ba9b
 +        local.delegate = self
 +        NotificationCenter.default.addObserver(self, selector: #selector(localChanged),
 +                                               name: .ManagerDevicesDidChange, object: local)
-+        if let id = binding {
++        if binding != nil {
 +            state.mutate { $0.remote = true }
-+            do {
-+                start(try LoopLinkPairing.load(id))
-+            } catch {
-+                message = "无法读取配对，请解锁手机后重试或重新配对"
-+            }
++            #if os(iOS)
++            NotificationCenter.default.addObserver(self, selector: #selector(restorePairing),
++                                                   name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
++            #endif
++            restorePairing()
 +        }
 +    }
 +
@@ -848,6 +852,26 @@ index 0000000..fe6ba9b
 +
 +    private func devicesChanged() {
 +        NotificationCenter.default.post(name: .ManagerDevicesDidChange, object: self)
++    }
++
++    @objc public func restorePairing() {
++        guard canRestorePairing, let binding else { return }
++        do {
++            start(try LoopLinkPairing.load(binding))
++        } catch {
++            message = "无法读取配对，请解锁手机后重试或重新配对"
++        }
++    }
++
++    public func stopDirectConnection() {
++        guard !usingServer else { return }
++        local.clearAutoConnectIDs { [weak self] in
++            DispatchQueue.main.async {
++                guard let self, !self.usingServer else { return }
++                self.message = "已停止蓝牙直连，请在手表上打开「手机配对」"
++                self.devicesChanged()
++            }
++        }
 +    }
 +
 +    public func pair(link: String, token: String) {
@@ -940,8 +964,8 @@ index 0000000..fe6ba9b
 +            message = "已连接 · \(link.orange ? "OrangeLink" : "RileyLink")\n\(device.rlFirmwareDescription)"
 +            devicesChanged()
 +            NotificationCenter.default.post(name: .DeviceConnectionStateDidChange, object: device)
-+        case .event(let epoch, let operation, let data):
-+            state.value.device?.receive(epoch: epoch, operation: operation, data: data)
++        case .event(let epoch, let operation, let data, let stamp):
++            state.value.device?.receive(epoch: epoch, operation: operation, data: data, stamp: stamp)
 +        }
 +    }
 +
@@ -1002,13 +1026,8 @@ index 0000000..fe6ba9b
 +    }
 +
 +    public func disconnect(_ device: RileyLinkDevice) {
-+        if let server = device as? LoopServerDevice {
-+            DispatchQueue.main.async {
-+                if self.state.value.device === server { self.forget() }
-+            }
-+        } else if !usingServer && device is RileyLinkBluetoothDevice {
-+            local.disconnect(device)
-+        }
++        // 普通蓝牙开关不能删除远程配对，解除配对只经配对页确认。
++        if !usingServer && device is RileyLinkBluetoothDevice { local.disconnect(device) }
 +    }
 +
 +    public func setScanningEnabled(_ enabled: Bool) {
@@ -1029,6 +1048,35 @@ index 0000000..fe6ba9b
 +        usingServer ? "Loop Server, connected: \(connected)" : local.debugDescription
 +    }
 +}
+diff --git a/RileyLinkBLEKit/RileyLinkBluetoothDeviceProvider.swift b/RileyLinkBLEKit/RileyLinkBluetoothDeviceProvider.swift
+index 6877c16..b9bccd7 100644
+--- a/RileyLinkBLEKit/RileyLinkBluetoothDeviceProvider.swift
++++ b/RileyLinkBLEKit/RileyLinkBluetoothDeviceProvider.swift
+@@ -123,2 +123,16 @@ public class RileyLinkBluetoothDeviceProvider: NSObject {
+ extension RileyLinkBluetoothDeviceProvider {
++    // 已选设备不在附近时，列表中没有可关闭的开关。仅在用户明确切换时清除选择。
++    func clearAutoConnectIDs(completion: @escaping () -> Void) {
++        centralQueue.async {
++            let selected = self.autoConnectIDs
++            self.autoConnectIDs = []
++            for device in self.devices where selected.contains(device.peripheralIdentifier.uuidString) {
++                if let peripheral = self.reloadPeripheral(for: device) {
++                    self.central.cancelPeripheralConnectionIfNecessary(peripheral)
++                }
++            }
++            completion()
++        }
++    }
++
+     public func getAutoConnectIDs(_ completion: @escaping (_ autoConnectIDs: Set<String>) -> Void) {
+@@ -156,3 +170,6 @@ extension RileyLinkBluetoothDeviceProvider {
+             log.info("Attempting reconnect to %@", String(describing: device))
+-            connect(device)
++            // 已在 centralQueue 上，避免另一次排队的 connect 重新添加刚被用户取消的选择。
++            if let peripheral = reloadPeripheral(for: device) {
++                central.connectIfNecessary(peripheral)
++            }
+         }
 diff --git a/RileyLinkBLEKit/RileyLinkConnectionState.swift b/RileyLinkBLEKit/RileyLinkConnectionState.swift
 index d22a328..01fea69 100644
 --- a/RileyLinkBLEKit/RileyLinkConnectionState.swift
@@ -1091,8 +1139,22 @@ index 629c11c..3d41ae8 100644
 +				AC37B0000000000000000003 /* LoopServerDevice.swift in Sources */,
 +				AC37B0000000000000000004 /* LoopServerProvider.swift in Sources */,
  				431CE78D1F985B5400255374 /* PeripheralManager.swift in Sources */,
+diff --git a/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift b/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift
+index 13948a2..6a90aa0 100644
+--- a/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift
++++ b/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift
+@@ -153,3 +153,4 @@ public class RileyLinkDevicesTableViewDataSource: NSObject {
+
+-        if let indexPath = tableView.indexPathForRow(at: switchOrigin), indexPath.section == devicesSectionIndex
++        if let indexPath = tableView.indexPathForRow(at: switchOrigin), indexPath.section == devicesSectionIndex,
++           devices.indices.contains(indexPath.row)
+         {
+@@ -181,2 +182,3 @@ extension RileyLinkDevicesTableViewDataSource: UITableViewDataSource {
+
++        deviceCell.connectSwitch?.isHidden = device is LoopServerDevice
+         deviceCell.connectSwitch?.addTarget(self, action: #selector(deviceConnectionChanged(_:)), for: .valueChanged)
 diff --git a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
-index a879bc4..ab3d71b 100644
+index a879bc4..9580f60 100644
 --- a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
 +++ b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
 @@ -7,2 +7,6 @@
@@ -1161,7 +1223,7 @@ index a879bc4..ab3d71b 100644
 +            return provider.connected
 +        }
          #if targetEnvironment(simulator)
-@@ -167 +199,144 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+@@ -167 +199,157 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
  }
 +
 +private struct PairingScanner: UIViewControllerRepresentable {
@@ -1221,6 +1283,7 @@ index a879bc4..ab3d71b 100644
 +    @State private var secret = ""
 +    @State private var error: String?
 +    @State private var removing = false
++    @State private var stoppingDirect = false
 +
 +    public init(provider: LoopServerProvider) {
 +        self.provider = provider
@@ -1257,7 +1320,19 @@ index a879bc4..ab3d71b 100644
 +                }
 +            }
 +            if provider.usingServer {
++                if provider.canRestorePairing {
++                    Button("重试读取配对") { provider.restorePairing() }
++                }
 +                Button("退出远程连接", role: .destructive) { removing = true }
++            } else if provider.connectingCount > 0 {
++                Section {
++                    Text("已选择蓝牙直连设备。切换前请先停止直连，之后可在设备列表中重新选择。")
++                    Button("停止蓝牙直连", role: .destructive) { stoppingDirect = true }
++                        .confirmationDialog("断开并取消已选设备的自动连接？", isPresented: $stoppingDirect) {
++                            Button("停止直连", role: .destructive) { provider.stopDirectConnection() }
++                            Button("取消", role: .cancel) {}
++                        }
++                }
 +            } else {
 +                Section {
 +                    Button("扫描手表配对二维码", action: scan)
