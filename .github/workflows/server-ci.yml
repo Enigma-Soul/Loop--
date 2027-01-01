@@ -54,13 +54,13 @@ jobs:
       # 分别检出固定版本，只编译通信模块。测试不使用应用凭据或真实蓝牙。
       - uses: actions/checkout@v5
         with:
-          ref: b3ac17fdb86ac34e25194ecdcd7dc8f7f7216699
+          ref: ee110bb0d04f1acb84dfc27e90aa36c1d45e6bcf
           path: peers/ios
           sparse-checkout: Scripts/Patches
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: 34c0a6c709178aac547173c3ff3084d5108cd553
+          ref: 984952b66543569430c3a515681d37f1fdb4bf72
           path: peers/watch
           sparse-checkout: Loop-Watch/app/src/main/java/org/loopremote/watch
           persist-credentials: false

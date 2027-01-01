@@ -74,6 +74,9 @@ private func checkStatus(_ device: LoopServerDevice) {
     defer { NotificationCenter.default.removeObserver(observer) }
     device.setTick(true)
     device.updateBatteryLevel()
+    // 模拟唤醒时相邻两个状态刷新。只应触发一次蓝牙读取和一次通知。
+    device.setTick(true)
+    device.updateBatteryLevel()
     device.readRSSI()
     device.getStatus { status in
         guard status.battery == 76, device.rssi == -48 else { fail("电量或信号强度不符") }
@@ -191,6 +194,10 @@ private func run(directory: URL, port: Int) throws {
             active.receive(epoch: epoch, operation: operation, data: data, stamp: stamp)
         }
     }
+    let reports = Locked<[LoopLinkTransport.SessionTiming]>([])
+    channel.didFinishSession = { report in
+        reports.mutate { $0.append(report) }
+    }
     channel.start()
     waitFor(ready, "首次配对", seconds: 25)
     guard let first = current.value else { fail("首次连接未就绪") }
@@ -204,7 +211,13 @@ private func run(directory: URL, port: Int) throws {
     let original = LoopServerDevice(first, transport: channel, queue: queue)
     device.value = original
     checkStatus(original)
+    channel.resumeAfterWake()
     checkSession(original, queue: queue)
+    guard reports.value.count == 1, let timing = reports.value.first, timing.roundTrips == 7,
+          let watchMs = timing.watch, watchMs >= 79, timing.total >= 79, timing.setup == 0 else {
+        fail("手表耗时或往返计数不符")
+    }
+    print("去重和计时通过，\(timing.roundTrips) 次往返合计 \(timing.total) ms，其中手表 \(watchMs) ms")
 
     // readRSSI 会保留之前的读数，直接检查被手表中断的请求返回的错误。
     expectDisconnect(channel, epoch: first.epoch, step: "第二次 RSSI 请求")
@@ -217,6 +230,7 @@ private func run(directory: URL, port: Int) throws {
     device.value = replacement
     checkStatus(replacement)
     checkLostWriteReply(replacement, queue: queue)
+    guard reports.value.count == 1 else { fail("中断的会话不应生成完整计时报告") }
     device.value = nil
     channel.stop()
     session.finishTasksAndInvalidate()

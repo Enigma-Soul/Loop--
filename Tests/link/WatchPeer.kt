@@ -133,7 +133,11 @@ private class Sim : RadioLink.Port {
                     check(action == Action.WRITE && value[0].toInt() == value.size - 1)
                     reply = byteArrayOf(0xdd.toByte()) + when (value[1].toInt()) {
                         2 -> "subg_rfspy 2.3".encodeToByteArray()
-                        14 -> ByteArray(16)
+                        // 只给内存统计查询加入已知延迟，验证手机能单独统计手表端耗时。
+                        14 -> {
+                            Thread.sleep(80)
+                            ByteArray(16)
+                        }
                         9 -> byteArrayOf(7)
                         3 -> byteArrayOf(50, 1, 0x42)
                         4, 5 -> echo(value)
