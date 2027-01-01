@@ -91,15 +91,22 @@ class MainActivity : Activity() {
         home()
     }
 
+    private fun TextView.showValue(value: String) {
+        if (text != value) text = value
+    }
+
     private fun render() {
+        if (!visible) return
         val current = service ?: return
-        server.text = current.server
-        link.text = current.link
-        task.text = current.bridge.message ?: current.task
+        if (page == Page.HOME) {
+            server.showValue(current.server)
+            link.showValue(current.link)
+            task.showValue(current.bridge.message ?: current.task)
+        }
         val code = current.bridge.checkCode
         if (code == null) {
             confirmation?.dismiss()
-        } else if (confirmation == null && visible && !isFinishing) {
+        } else if (confirmation == null && !isFinishing) {
             pairingDialog?.dismiss()
             confirmation = AlertDialog.Builder(this)
                 .setTitle("核对手机")
@@ -117,9 +124,9 @@ class MainActivity : Activity() {
                 }
         }
         if (page != Page.DEVICES) return
-        scanStatus.text = if (current.bluetooth.ready) current.link else current.message
-        refreshAction.text = if (current.bluetooth.connectingOrConnected || current.remembered)
-            "断开连接" else "重新扫描"
+        scanStatus.showValue(if (current.bluetooth.ready) current.link else current.message)
+        val canDisconnect = current.bluetooth.connectingOrConnected || current.remembered
+        refreshAction.showValue(if (canDisconnect) "断开连接" else "重新扫描")
     }
 
     private lateinit var refreshAction: TextView
@@ -182,6 +189,7 @@ class MainActivity : Activity() {
         detail("蓝牙", link)
         detail("当前任务", task)
         row("设置") { settings() }
+        render()
     }
 
     private fun settings() {
@@ -301,7 +309,7 @@ class MainActivity : Activity() {
                 service?.choose(address, name)
             }.apply { textSize = 13f }
         }
-        entry.text = "$name\n$address · $signal dBm"
+        entry.showValue("$name\n$address · $signal dBm")
     }
 
     private fun leaveDevices() {

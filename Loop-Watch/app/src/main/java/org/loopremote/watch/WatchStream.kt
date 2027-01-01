@@ -18,6 +18,7 @@ internal class WatchStream(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var socket: WebSocket? = null
+    private var open = false
     private var delay = 1000L
     private val heartbeat = Runnable { report() }
 
@@ -39,6 +40,7 @@ internal class WatchStream(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 main.post {
                     if (socket !== webSocket) return@post
+                    open = true
                     delay = 1000L
                     status("握手 ${SystemClock.elapsedRealtime() - started} ms")
                     task("等待探针")
@@ -80,6 +82,7 @@ internal class WatchStream(
             private fun retry(failed: WebSocket, denied: Boolean) {
                 main.post {
                     if (socket !== failed) return@post
+                    open = false
                     socket = null
                     task("暂停")
                     main.removeCallbacks(heartbeat)
@@ -96,6 +99,8 @@ internal class WatchStream(
     }
 
     fun report() {
+        // 握手期间不向发送队列写入中间状态，onOpen 会读取最新的蓝牙状态。
+        if (!open) return
         main.removeCallbacks(heartbeat)
         val current = socket ?: return
         val state = if (ready()) "connected" else "disconnected"
@@ -105,6 +110,7 @@ internal class WatchStream(
 
     fun stop() {
         main.removeCallbacksAndMessages(null)
+        open = false
         socket?.close(1000, null)
         socket = null
     }

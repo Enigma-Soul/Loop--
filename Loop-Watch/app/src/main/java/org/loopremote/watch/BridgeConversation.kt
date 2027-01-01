@@ -89,10 +89,12 @@ internal class BridgeConversation(
                 require(timeout in 1..120000 && bytes.size <= 220)
                 val validUntil = minOf(deadline, received + freshnessMs - (now - stamp).coerceAtLeast(0))
                 pending = true
+                // 用本次回调捕获起点，包含蓝牙排队时间。提前拒绝的请求没有耗时字段。
+                val started = monotonic()
                 radio.request(op, bytes, timeout, validUntil, beforeTransmit = {
                     transmitting = true
                     markUncertain(true)
-                }, done = ::reply)
+                }, done = { reply(it, monotonic() - started) })
             }
             else -> error("未知的会话消息")
         }
@@ -107,7 +109,7 @@ internal class BridgeConversation(
         return false
     }
 
-    private fun reply(result: ByteArray?) {
+    private fun reply(result: ByteArray?, elapsedMs: Long? = null) {
         if (!canRespond()) return
         pending = false
         // 只有尚未写入设备的拒绝才返回 null。写入后失联会关闭会话并保留标记。
@@ -119,6 +121,7 @@ internal class BridgeConversation(
         deadline = monotonic() + 5000
         val reply = JSONObject().put("kind", "reply").put("id", nextID).put("ok", result != null)
         if (result != null) reply.put("data", Base64.getEncoder().encodeToString(result))
+        if (elapsedMs != null) reply.put("elapsedMs", elapsedMs)
         emit(reply)
     }
 

@@ -10,7 +10,6 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
-import java.util.concurrent.TimeUnit
 
 internal class WatchBridge(
     private val storage: ConnectionStore,
@@ -24,7 +23,7 @@ internal class WatchBridge(
     private var address = ""
     private var pairingUntil = 0L
     private var backoff = 1000L
-    private var lastFrame = 0L
+    private lateinit var activity: BridgeHeartbeat
     var message: String? = null
         private set
     var checkCode: String? = null
@@ -33,12 +32,12 @@ internal class WatchBridge(
     private val heartbeat = object : Runnable {
         override fun run() {
             val current = socket ?: return
-            if (session?.expired() == true || SystemClock.elapsedRealtime() - lastFrame > 30_000 ||
-                !current.send("pulse")) {
+            val now = SystemClock.elapsedRealtime()
+            if (session?.expired() == true || !activity.check(now) { current.send("pulse") }) {
                 end("连接超时", true)
                 return
             }
-            main.postDelayed(this, 5000)
+            main.postDelayed(this, activity.delay(now, session != null))
         }
     }
 
@@ -71,8 +70,15 @@ internal class WatchBridge(
     }
 
     private fun status(text: String?) {
+        if (message == text) return
         message = text
         changed()
+    }
+
+    private fun send(ws: WebSocket, frame: ByteArray): Boolean {
+        if (ws !== socket || !ws.send(frame.toByteString())) return false
+        activity.lastSent = SystemClock.elapsedRealtime()
+        return true
     }
 
     private fun start() {
@@ -87,12 +93,13 @@ internal class WatchBridge(
         val request = Request.Builder().url("$url/v1/sim/ws/bridge/watch")
             .header("Authorization", "Bearer ${target.simulator}").build()
         status("正在连接手机")
-        lastFrame = SystemClock.elapsedRealtime()
+        val started = SystemClock.elapsedRealtime()
+        activity = BridgeHeartbeat(started)
         socket = client.newWebSocket(request, object : WebSocketListener() {
             private fun dispatch(ws: WebSocket, block: () -> Unit) {
                 main.post {
                     if (ws !== socket) return@post
-                    lastFrame = SystemClock.elapsedRealtime()
+                    activity.lastReceived = SystemClock.elapsedRealtime()
                     runCatching(block).onFailure { end("配对或会话校验失败", true) }
                 }
             }
@@ -107,14 +114,16 @@ internal class WatchBridge(
                         val conversation = BridgeConversation(
                             binding, checkNotNull(bluetooth.radio), checkNotNull(bluetooth.info),
                             System::currentTimeMillis, SystemClock::elapsedRealtime,
-                            { ws === socket && ws.send(it.toByteString()) },
+                            { send(ws, it) },
                             { checkCode = it; changed() },
                             { storage.bind(target, device = address, binding = it) },
                             storage::markUncertain,
                             { end("发送中断", true) }
                         )
                         session = conversation
-                        check(ws.send(conversation.hello.toByteString()))
+                        check(send(ws, conversation.hello))
+                        main.removeCallbacks(heartbeat)
+                        main.postDelayed(heartbeat, activity.delay(activity.lastSent, true))
                         status("正在验证手机")
                     }
                     else -> error("未知服务器消息")
@@ -140,7 +149,7 @@ internal class WatchBridge(
                 end(if (denied) "令牌无效" else "远程连接中断", !denied)
             }
         })
-        main.postDelayed(heartbeat, 5000)
+        main.postDelayed(heartbeat, activity.delay(started, false))
         if (binding == null) {
             main.postDelayed({
                 if (session == null) end("配对已超时", false)
@@ -169,9 +178,6 @@ internal class WatchBridge(
     }
 
     companion object {
-        private val client = OkHttpClient.Builder()
-            .followRedirects(false)
-            .pingInterval(15, TimeUnit.SECONDS)
-            .build()
+        private val client = OkHttpClient.Builder().followRedirects(false).build()
     }
 }

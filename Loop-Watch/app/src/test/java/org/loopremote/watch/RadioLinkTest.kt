@@ -371,6 +371,22 @@ internal class RadioLinkTest : RadioLink.Port {
         assertTrue(steps.isEmpty())
     }
 
+    @Test fun elapsedTimeBelongsOnlyToTheCurrentRadioRequest() {
+        val session = authorize()
+        now = 500
+        session.receive(command(2, op = "rssi"))
+        now += 137
+        finish(Field.RSSI, Action.READ, byteArrayOf(-55))
+        assertEquals(137L, expectReply(2, ok = true).getLong("elapsedMs"))
+        session.receive(ack(2))
+        session.receive(command(3, stamp = now - 2000, op = "rssi"))
+        assertFalse(expectReply(3, ok = false).has("elapsedMs"))
+        assertTrue(steps.isEmpty())
+        session.receive(ack(3))
+        session.receive(command(4, op = "end"))
+        assertEquals(0L, expectReply(4, ok = true).getLong("elapsedMs"))
+    }
+
     @Test fun slowReadDoesNotReviveExpiredConversation() {
         var failures = 0
         onFailure = { failures++ }
