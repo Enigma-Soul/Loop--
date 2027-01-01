@@ -42,3 +42,64 @@ jobs:
       - run: uv run --no-sync ruff check main.py libs Tests
       - run: uv run --no-sync ruff format --check main.py libs Tests
       - run: uv run --no-sync python -m unittest discover -s Tests -v
+
+  link:
+    name: Swift and Kotlin loopback
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # 分别检出固定版本，只编译通信模块。测试不使用应用凭据或真实蓝牙。
+      - uses: actions/checkout@v5
+        with:
+          ref: 58b912528a24b390de88ddb84856966aa4499e3e
+          path: peers/ios
+          sparse-checkout: Scripts/Patches
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 34c0a6c709178aac547173c3ff3084d5108cd553
+          path: peers/watch
+          sparse-checkout: Loop-Watch/app/src/main/java/org/loopremote/watch
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: LoopKit/LoopWorkspace
+          ref: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
+          path: peers/workspace
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.11.8'
+          python-version: '3.12'
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Compile the iOS transport and read-only test client
+        run: |
+          git -C peers/workspace submodule update --init --depth 1 -- LoopKit RileyLinkKit
+          git -C peers/workspace/RileyLinkKit apply "$PWD/peers/ios/Scripts/Patches/RileyLinkKit.patch"
+          xcrun swiftc -swift-version 5 -emit-module -emit-library -static -module-name LoopKit \
+            peers/workspace/LoopKit/LoopKit/{UnfairLock,Locked}.swift \
+            -emit-module-path "$RUNNER_TEMP/LoopKit.swiftmodule" -o "$RUNNER_TEMP/libLoopKit.a"
+          xcrun swiftc -swift-version 5 -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lLoopKit \
+            peers/workspace/RileyLinkKit/Common/{Data,TimeInterval,OSLog,LocalizedString}.swift \
+            peers/workspace/RileyLinkKit/RileyLinkBLEKit/*.swift Tests/link/main.swift \
+            -o "$RUNNER_TEMP/phone"
+      - name: Compile the watch transport and simulated GATT port
+        run: |
+          curl --fail --retry 3 -o "$RUNNER_TEMP/json.jar" \
+            https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar
+          echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $RUNNER_TEMP/json.jar" | shasum -a 256 -c -
+          kotlinc -jvm-target 17 -classpath "$RUNNER_TEMP/json.jar" -include-runtime -d "$RUNNER_TEMP/watch.jar" \
+            peers/watch/Loop-Watch/app/src/main/java/org/loopremote/watch/{BridgeConversation,RadioLink,LinkCipher}.kt \
+            Tests/link/WatchPeer.kt
+      - name: Test pairing, read-only requests, lost replies and reconnection on localhost
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          uv run --no-sync python -m Tests.link.loopback "$RUNNER_TEMP/phone" "$RUNNER_TEMP/watch.jar:$RUNNER_TEMP/json.jar"
