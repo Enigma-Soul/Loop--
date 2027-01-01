@@ -92,6 +92,77 @@ internal class RadioLinkTest : RadioLink.Port {
         assertTrue(steps.isEmpty())
     }
 
+    @Test fun lateWriteCallbackCannotStartReadBeforeTimerFires() {
+        connect()
+        startSession()
+        link.request("radio", byteArrayOf(14), 3000, 2000) { fail("超时回调") }
+        link.notified(Field.COUNT, byteArrayOf(1))
+        now = 3000
+        finish(Field.DATA, Action.WRITE)
+        assertNotNull(error)
+        assertNull(timer)
+        assertTrue(steps.isEmpty())
+    }
+
+    @Test fun lateReadCallbackCannotCompleteBeforeTimerFires() {
+        connect()
+        startSession()
+        link.request("radio", byteArrayOf(14), 3000, 2000) { fail("超时回调") }
+        finish(Field.DATA, Action.WRITE)
+        link.notified(Field.COUNT, byteArrayOf(1))
+        now = 3001
+        finish(Field.DATA, Action.READ, byteArrayOf(0xdd.toByte()) + ByteArray(16))
+        assertNotNull(error)
+        assertNull(timer)
+    }
+
+    @Test fun interruptedListenerAndQueuedResultUseOneReadOnlyCommand() {
+        connect()
+        startSession()
+        var result: ByteArray? = null
+        link.request("radio", byteArrayOf(14), 3000, 2000) { result = it }
+        finish(Field.DATA, Action.WRITE)
+        link.notified(Field.COUNT, byteArrayOf(1))
+        link.notified(Field.COUNT, byteArrayOf(2))
+        finish(Field.DATA, Action.READ, byteArrayOf(0xbb.toByte()))
+        assertNull(result)
+        // 请求已在有效期内发出，等待回包只受该操作自身的超时限制。
+        now = 2999
+        val value = byteArrayOf(0xdd.toByte()) + ByteArray(16)
+        finish(Field.DATA, Action.READ, value)
+        assertArrayEquals(value, result)
+        assertNull(error)
+        assertNull(timer)
+        assertTrue(steps.isEmpty())
+    }
+
+    @Test fun interruptionDoesNotExtendOriginalDeadline() {
+        connect()
+        startSession()
+        link.request("radio", byteArrayOf(14), 3000, 2000) { fail("中断不应完成请求") }
+        finish(Field.DATA, Action.WRITE)
+        now = 2999
+        received(byteArrayOf(0xbb.toByte()))
+        assertNull(error)
+        assertTrue(steps.isEmpty())
+        now = 3000
+        link.notified(Field.COUNT, byteArrayOf(2))
+        assertNotNull(error)
+        assertTrue(steps.isEmpty())
+    }
+
+    @Test fun legacyFragmentStartingWithInterruptionByteIsPreserved() {
+        connect(legacy = true)
+        startSession()
+        var result: ByteArray? = null
+        link.request("radio", byteArrayOf(3, 0, 0, 0, 3, 0x20), 3000, 2000) { result = it }
+        finish(Field.DATA, Action.WRITE)
+        received(byteArrayOf(0xbb.toByte()))
+        received(byteArrayOf(1, 0x42, 0))
+        assertArrayEquals(byteArrayOf(0xbb.toByte(), 1, 0x42), result)
+        assertNull(error)
+    }
+
     @Test fun idleAndForegroundRepliesAreNeverMixed() {
         connect()
         val events = mutableListOf<String>()
@@ -210,6 +281,7 @@ internal class RadioLinkTest : RadioLink.Port {
     private val uncertaintyWrites = mutableListOf<Boolean>()
     private val uncertain get() = uncertaintyWrites.lastOrNull() == true
     private var commitDelay = 0L
+    private var onFailure: () -> Unit = { fail("unexpected failure") }
     private val phoneKey = LinkIdentity.create()
     private var phone = LinkCipher(phoneKey, watch = false)
 
@@ -220,7 +292,7 @@ internal class RadioLinkTest : RadioLink.Port {
                 uncertaintyWrites.add(it)
                 if (it) now += commitDelay
                 true
-            }, { fail("unexpected failure") })
+            }, onFailure)
 
     private fun begin(): BridgeConversation {
         connect()
@@ -256,11 +328,12 @@ internal class RadioLinkTest : RadioLink.Port {
         id: Int,
         data: ByteArray = byteArrayOf(),
         stamp: Long = now,
-        op: String = "radio"
+        op: String = "radio",
+        timeout: Long = 3000
     ): ByteArray {
         val request = JSONObject().put("kind", "request").put("stamp", stamp)
             .put("op", op).put("data", Base64.getEncoder().encodeToString(data))
-            .put("id", id).put("timeout", 3000)
+            .put("id", id).put("timeout", timeout)
         return phone.seal(request.toString())
     }
 
@@ -296,6 +369,50 @@ internal class RadioLinkTest : RadioLink.Port {
         session.receive(ack(2))
         assertThrows(IllegalStateException::class.java) { session.receive(command(1, byteArrayOf(14))) }
         assertTrue(steps.isEmpty())
+    }
+
+    @Test fun slowReadDoesNotReviveExpiredConversation() {
+        var failures = 0
+        onFailure = { failures++ }
+        val session = authorize()
+        session.receive(command(2, byteArrayOf(14), timeout = 30000))
+        finish(Field.DATA, Action.WRITE)
+        now = 20000
+        received(byteArrayOf(0xdd.toByte()) + ByteArray(16))
+        assertFalse(session.connected)
+        assertTrue(session.expired())
+        assertEquals(1, failures)
+        assertTrue(responses.isEmpty())
+        assertTrue(uncertaintyWrites.isEmpty())
+        assertNull(error)
+    }
+
+    @Test fun queuedReadCannotStartAfterConversationExpires() {
+        var failures = 0
+        onFailure = { failures++ }
+        val session = authorize()
+        session.receive(command(2, op = "end"))
+        expectReply(2, ok = true)
+        session.receive(ack(2))
+        session.receive(command(3, byteArrayOf(0), op = "idle"))
+        expectReply(3, ok = true)
+        session.receive(ack(3))
+        // 连续的空闲接收不会续期，最后一次等待期间会话先到期。
+        repeat(9) {
+            finish(Field.DATA, Action.WRITE)
+            now += 2000
+            received(byteArrayOf(0xaa.toByte()))
+        }
+        finish(Field.DATA, Action.WRITE)
+        now = 19000
+        session.receive(command(4, op = "rssi"))
+        now = 20000
+        received(byteArrayOf(0xaa.toByte()))
+        assertFalse(session.connected)
+        assertEquals(1, failures)
+        assertTrue(steps.isEmpty())
+        assertTrue(responses.isEmpty())
+        assertNull(error)
     }
 
     @Test fun pairedReconnectAndTransmissionDoNotPromptAgain() {

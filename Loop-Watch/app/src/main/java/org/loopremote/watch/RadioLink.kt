@@ -22,6 +22,7 @@ internal class RadioLink(
     private var buffered = byteArrayOf()
     private var notifications = 0
     private var closed = false
+    private var operationDeadline: Long? = null
     private var idleChannel: Byte? = null
     private var listening = false
     private var inSession = false
@@ -55,7 +56,7 @@ internal class RadioLink(
                         } else {
                             radioV2 = radioMajor >= 2
                             configured = true
-                            port.schedule(0, null)
+                            disarm()
                             ready(Info(version, radio, port.supports(Field.ORANGE_RX) &&
                                 port.supports(Field.ORANGE_TX), legacy))
                         }
@@ -71,7 +72,24 @@ internal class RadioLink(
     }
 
     private fun arm(ms: Long) {
-        port.schedule(ms) { fail("设备响应超时，正在重建连接") }
+        operationDeadline = port.now() + ms
+        port.schedule(ms, ::timeout)
+    }
+
+    private fun disarm() {
+        operationDeadline = null
+        port.schedule(0, null)
+    }
+
+    private fun timeout() = fail("设备响应超时，正在重建连接")
+
+    // 手表休眠时 Handler 会延后触发。按经过时间检查整次操作，不给每个分片重新计时。
+    private fun active(): Boolean {
+        if (closed) return false
+        val deadline = operationDeadline ?: return true
+        if (port.now() < deadline) return true
+        timeout()
+        return false
     }
 
     private fun step(
@@ -80,7 +98,7 @@ internal class RadioLink(
         value: ByteArray = byteArrayOf(),
         next: (ByteArray) -> Unit
     ) {
-        if (closed) return
+        if (!active()) return
         if (current != null) return fail("蓝牙操作重叠")
         current = field to action
         complete = next
@@ -88,7 +106,7 @@ internal class RadioLink(
     }
 
     fun completed(field: Field, action: Action, data: ByteArray, ok: Boolean) {
-        if (closed) return
+        if (!active()) return
         if (!ok || current != (field to action)) return fail("蓝牙操作失败或响应错位")
         val next = complete
         complete = null
@@ -97,7 +115,7 @@ internal class RadioLink(
     }
 
     fun notified(field: Field, data: ByteArray) {
-        if (closed) return
+        if (!active()) return
         when (field) {
             Field.COUNT -> {
                 if (radioResult == null || ++notifications > 16) return fail("意外的无线响应")
@@ -121,6 +139,8 @@ internal class RadioLink(
         if (notifications == 0 || current != null) return
         notifications--
         step(Field.DATA) { chunk ->
+            // 新版固件可能先通知上次监听被打断。继续读本次回复，不重发也不延长超时。
+            if (!legacy && chunk.singleOrNull() == 0xbb.toByte()) return@step drain()
             buffered += chunk
             if (buffered.size > 512 || chunk.isEmpty()) return@step fail("无线响应长度异常")
             if (legacy && !buffered.contains(0)) return@step drain()
@@ -160,7 +180,7 @@ internal class RadioLink(
             return
         }
         fun finish(result: ByteArray?) {
-            port.schedule(0, null)
+            disarm()
             done(result)
             listen()
         }
@@ -235,7 +255,7 @@ internal class RadioLink(
         listening = true
         arm(3000)
         radio(byteArrayOf(3, channel, 0, 0, 3, 0x20)) { packet ->
-            port.schedule(0, null)
+            disarm()
             listening = false
             if (receiver === event && packet.size >= 3 && (legacy || packet.first() == 0xdd.toByte())) {
                 receiver?.invoke("packet", packet)
@@ -261,7 +281,7 @@ internal class RadioLink(
         complete = null
         radioResult = null
         pending = null
-        port.schedule(0, null)
+        disarm()
     }
 
     private fun fail(reason: String) {

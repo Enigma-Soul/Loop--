@@ -87,7 +87,7 @@ internal class BridgeConversation(
                 val bytes = Base64.getDecoder().decode(message.getString("data"))
                 val timeout = message.getLong("timeout")
                 require(timeout in 1..120000 && bytes.size <= 220)
-                val validUntil = received + freshnessMs - (now - stamp).coerceAtLeast(0)
+                val validUntil = minOf(deadline, received + freshnessMs - (now - stamp).coerceAtLeast(0))
                 pending = true
                 radio.request(op, bytes, timeout, validUntil, beforeTransmit = {
                     transmitting = true
@@ -98,8 +98,17 @@ internal class BridgeConversation(
         }
     }
 
+    // 心跳检查可能晚于蓝牙回调，不能用迟到的回复续期或清除未确认状态。
+    private fun canRespond(): Boolean {
+        if (closed) return false
+        if (!expired()) return true
+        close()
+        failed()
+        return false
+    }
+
     private fun reply(result: ByteArray?) {
-        if (closed) return
+        if (!canRespond()) return
         pending = false
         // 只有尚未写入设备的拒绝才返回 null。写入后失联会关闭会话并保留标记。
         if (result == null && transmitting) {
@@ -133,7 +142,7 @@ internal class BridgeConversation(
     }
 
     private fun emit(message: JSONObject) {
-        if (closed) return
+        if (!canRespond()) return
         if (!runCatching { send(cipher.seal(message.put("stamp", clock()).toString())) }.getOrDefault(false)) {
             failed()
         }
