@@ -536,10 +536,10 @@ index 0000000..75245dc
 +}
 diff --git a/RileyLinkBLEKit/LoopServerDevice.swift b/RileyLinkBLEKit/LoopServerDevice.swift
 new file mode 100644
-index 0000000..6375267
+index 0000000..80cfad0
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerDevice.swift
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,255 @@
 +import Foundation
 +import CoreBluetooth
 +import LoopKit
@@ -628,7 +628,10 @@ index 0000000..6375267
 +
 +    func invalidate() {
 +        status.value = Status()
-+        NotificationCenter.default.post(name: .DeviceConnectionStateDidChange, object: self)
++        // 立即拒绝旧设备的操作。等旧会话完成注册后再通知配置失效，排在新会话之前。
++        queue.async {
++            NotificationCenter.default.post(name: .DeviceConnectionStateDidChange, object: self)
++        }
 +    }
 +
 +    public func assertOnSessionQueue() {
@@ -794,10 +797,10 @@ index 0000000..6375267
 +}
 diff --git a/RileyLinkBLEKit/LoopServerProvider.swift b/RileyLinkBLEKit/LoopServerProvider.swift
 new file mode 100644
-index 0000000..6d49f5e
+index 0000000..69924e0
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerProvider.swift
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,258 @@
 +import Foundation
 +import Combine
 +import LoopKit
@@ -1021,6 +1024,14 @@ index 0000000..6d49f5e
 +        return current.remote ? current.device?.peripheralIdentifier.uuidString == deviceID : local.shouldConnect(to: deviceID)
 +    }
 +
++    public func acceptsNotifications(from device: RileyLinkDevice) -> Bool {
++        let current = state.value
++        if let remote = device as? LoopServerDevice {
++            return current.device === remote && remote.isConnected
++        }
++        return !current.remote
++    }
++
 +    public func connect(_ device: RileyLinkDevice) {
 +        if !usingServer && device is RileyLinkBluetoothDevice { local.connect(device) }
 +    }
@@ -1139,6 +1150,37 @@ index 629c11c..3d41ae8 100644
 +				AC37B0000000000000000003 /* LoopServerDevice.swift in Sources */,
 +				AC37B0000000000000000004 /* LoopServerProvider.swift in Sources */,
  				431CE78D1F985B5400255374 /* PeripheralManager.swift in Sources */,
+diff --git a/RileyLinkKit/RileyLinkPumpManager.swift b/RileyLinkKit/RileyLinkPumpManager.swift
+index 8cd1c75..1e4224e 100644
+--- a/RileyLinkKit/RileyLinkPumpManager.swift
++++ b/RileyLinkKit/RileyLinkPumpManager.swift
+@@ -59,2 +59,11 @@ extension RileyLinkPumpManager {
+
++    // 通知中心会向所有管理器广播。只接收当前连接的事件，不能跨直连和远程链路。
++    private func notificationDevice(_ note: Notification) -> RileyLinkDevice? {
++        guard let device = note.object as? RileyLinkDevice else { return nil }
++        if let provider = rileyLinkDeviceProvider as? LoopServerProvider {
++            return provider.acceptsNotifications(from: device) ? device : nil
++        }
++        return device is LoopServerDevice ? nil : device
++    }
++
+     /**
+@@ -67,3 +76,3 @@ extension RileyLinkPumpManager {
+     @objc private func receivedRileyLinkPacketNotification(_ note: Notification) {
+-        guard let device = note.object as? RileyLinkDevice,
++        guard let device = notificationDevice(note),
+             let packet = note.userInfo?[RileyLinkBluetoothDevice.notificationPacketKey] as? RFPacket
+@@ -80,3 +89,3 @@ extension RileyLinkPumpManager {
+     @objc private func receivedRileyLinkTimerTickNotification(_ note: Notification) {
+-        guard let device = note.object as? RileyLinkDevice else {
++        guard let device = notificationDevice(note) else {
+             return
+@@ -90,3 +99,3 @@ extension RileyLinkPumpManager {
+     @objc private func receivedRileyLinkBatteryUpdate(_ note: Notification) {
+-        guard let device = note.object as? RileyLinkDevice,
++        guard let device = notificationDevice(note),
+               let batteryLevel = note.userInfo?[RileyLinkBluetoothDevice.batteryLevelKey] as? Int
 diff --git a/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift b/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift
 index 13948a2..6a90aa0 100644
 --- a/RileyLinkKitUI/RileyLinkDevicesTableViewDataSource.swift

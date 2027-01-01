@@ -209,6 +209,9 @@ func testDeviceSession() throws {
     precondition(done.wait(timeout: .now() + 10) == .success)
     precondition(sockets[0].operations == ["battery", "rssi", "begin", "radio", "radio", "radio", "radio", "radio", "end"])
     let releasePrevious = DispatchSemaphore(value: 0)
+    let disconnected = DispatchSemaphore(value: 0)
+    var observer: NSObjectProtocol?
+    defer { if let observer { NotificationCenter.default.removeObserver(observer) } }
     var previousFinished = false
     device.runSession(withName: "模拟回传中断") { session in
         expectFailure { try previous!.readRegister(.pktlen) }
@@ -217,9 +220,17 @@ func testDeviceSession() throws {
         done.signal()
         // 在新连接就绪前不退出旧回调，复现两代会话短暂重叠。
         precondition(releasePrevious.wait(timeout: .now() + 15) == .success)
+        // 对齐 PumpOps 在设备配置完成后才注册断开监听的时序。
+        observer = NotificationCenter.default.addObserver(forName: .DeviceConnectionStateDidChange,
+                                                         object: device, queue: nil) { _ in
+            dispatchPrecondition(condition: .onQueue(queue))
+            disconnected.signal()
+        }
         previousFinished = true
     }
     precondition(done.wait(timeout: .now() + 10) == .success)
+    device.invalidate()
+    precondition(!device.isConnected)
     precondition(ready.wait(timeout: .now() + 10) == .success)
     precondition(first.epoch != last!.epoch)
     expectFailure { try channel.request("battery", epoch: first.epoch) }
@@ -229,6 +240,7 @@ func testDeviceSession() throws {
     replacement.runSession(withName: "重连后读取") { session in
         dispatchPrecondition(condition: .onQueue(queue))
         precondition(previousFinished)
+        precondition(disconnected.wait(timeout: .now()) == .success)
         let register = try? session.readRegister(.pktlen)
         precondition(register == 7)
     }
