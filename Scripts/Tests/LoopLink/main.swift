@@ -57,3 +57,4 @@ for bad in ["http://example.invalid", "https://abc@example.invalid", "wss://exam
 }
 print("LoopLink JVM ↔ CryptoKit and pairing checks passed")
 try testDeviceSession()
+try testResumeAndHousekeeping()

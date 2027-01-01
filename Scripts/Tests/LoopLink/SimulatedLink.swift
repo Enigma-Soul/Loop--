@@ -1,4 +1,5 @@
 import CryptoKit
+import LoopKit
 // 独立编译时为原框架中依赖 umbrella header 的源文件提供 Foundation。
 @_exported import Foundation
 
@@ -19,6 +20,7 @@ private final class SimulatedSocket: LoopLinkSocket {
     private var pending: Int?
     private var running = false
     private(set) var operations: [String] = []
+    private(set) var pings = 0
 
     init(_ identity: P256.KeyAgreement.PrivateKey, id: UUID, drop: Bool) {
         self.identity = identity
@@ -92,6 +94,7 @@ private final class SimulatedSocket: LoopLinkSocket {
             try emit(LoopLinkFrame(kind: "ready", device: id, ble: "ble_rfspy 2.1",
                                    radio: "subg_rfspy 2.3", orange: false))
         case "ping":
+            pings += 1
             try emit(LoopLinkFrame(kind: "pong"))
         case "ack":
             precondition(pending == frame.id)
@@ -108,6 +111,7 @@ private final class SimulatedSocket: LoopLinkSocket {
             case "end": precondition(running); running = false
             case "battery": value = Data([76])
             case "rssi": value = Data([UInt8(bitPattern: -48)])
+            case "idle", "tick": break
             case "radio":
                 precondition(running)
                 if drop && operations.count > 9 { throw LoopLinkError.disconnected }
@@ -120,7 +124,9 @@ private final class SimulatedSocket: LoopLinkSocket {
                 }
             default: fatalError("未知操作")
             }
-            try emit(LoopLinkFrame(kind: "reply", id: nextID, data: value, ok: true))
+            // 同时覆盖旧手表不提供耗时和新手表提供耗时的情况。
+            try emit(LoopLinkFrame(kind: "reply", id: nextID, data: value,
+                                   elapsedMs: drop ? nil : 7, ok: true))
         default: fatalError("未知帧")
         }
     }
@@ -252,4 +258,71 @@ func testDeviceSession() throws {
     precondition(done.wait(timeout: .now() + 10) == .success)
     precondition(sockets[1].operations == ["battery", "begin", "radio", "end"])
     print("Loop Server device session, interruption and stale-session checks passed")
+}
+
+func testResumeAndHousekeeping() throws {
+    let id = UUID()
+    let identity = P256.KeyAgreement.PrivateKey()
+    var binding = try LoopLinkPairing(link: "https://example.invalid", token: String(repeating: "z", count: 32))
+    binding.deviceID = id
+    binding.watchKey = identity.publicKey.x963Representation
+    let time = Locked(Date())
+    let ready = DispatchSemaphore(value: 0)
+    var active: LoopLinkTransport.Ready?
+    var sockets: [SimulatedSocket] = []
+    let channel = LoopLinkTransport(pairing: binding, activityTime: { time.value }, makeSocket: { _ in
+        let socket = SimulatedSocket(identity, id: id, drop: false)
+        sockets.append(socket)
+        return socket
+    })
+    channel.update = { update in
+        if case .ready(let connection) = update {
+            active = connection
+            ready.signal()
+        }
+    }
+    var timing: LoopLinkTransport.SessionTiming?
+    channel.didFinishSession = { timing = $0 }
+    channel.start()
+    precondition(ready.wait(timeout: .now() + 5) == .success)
+    let first = active!
+    let queue = DispatchQueue(label: "org.loopremote.tests.resume")
+    let device = LoopServerDevice(first, transport: channel, queue: queue)
+    // 模拟恢复时连续重复设置。计时、监听和电量仅在需要时访问手表。
+    device.listen(.disabled)
+    device.setTick(false)
+    for _ in 0..<3 {
+        device.setTick(true)
+        device.updateBatteryLevel()
+        device.listen(.enabled(timeout: 240, channel: 0))
+    }
+    queue.sync {}
+    precondition(sockets[0].operations == ["tick", "battery", "idle"])
+    time.value = time.value.addingTimeInterval(2)
+    channel.resumeAfterWake()
+    device.runSession(withName: "短暂后台后的只读请求") { session in
+        let value = try? session.readRegister(.pktlen)
+        precondition(value == 7)
+    }
+    queue.sync {}
+    precondition(sockets.count == 1 && sockets[0].pings == 0)
+    precondition(timing?.roundTrips == 3 && timing?.watch == 21)
+    precondition(sockets[0].operations == ["tick", "battery", "idle", "begin", "radio", "end"])
+    // 系统挂起超过会话寿命，唤醒必须直接重建，旧请求不得送至新连接。
+    time.value = time.value.addingTimeInterval(21)
+    expectFailure { try channel.request("battery", epoch: first.epoch) }
+    channel.resumeAfterWake()
+    channel.resumeAfterWake()
+    precondition(ready.wait(timeout: .now() + 5) == .success)
+    let second = active!
+    precondition(first.id == second.id && first.epoch != second.epoch)
+    expectFailure { try channel.request("battery", epoch: first.epoch) }
+    precondition(sockets.count == 2 && sockets[1].operations.isEmpty)
+    let battery = try channel.request("battery", epoch: second.epoch)
+    precondition(battery == Data([76]))
+    channel.stop()
+    channel.resumeAfterWake()
+    expectFailure { try channel.request("battery", epoch: second.epoch) }
+    precondition(sockets.count == 2)
+    print("Loop Server foreground resume, session timing and request coalescing passed")
 }

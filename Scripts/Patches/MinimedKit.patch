@@ -1,12 +1,90 @@
 diff --git a/MinimedKit/PumpManager/MinimedPumpManager.swift b/MinimedKit/PumpManager/MinimedPumpManager.swift
-index 4e3c7e9..62b8560 100644
+index 4e3c7e9..e647dde 100644
 --- a/MinimedKit/PumpManager/MinimedPumpManager.swift
 +++ b/MinimedKit/PumpManager/MinimedPumpManager.swift
-@@ -59,3 +59,3 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -7,2 +7,3 @@
+
++import Combine
+ import HealthKit
+@@ -50,2 +51,11 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+         self.rileyLinkDeviceProvider.idleListeningState = idleListeningEnabled ? MinimedPumpManagerState.idleListeningEnabledDefaults : .disabled
++
++        if let provider = rileyLinkDeviceProvider as? LoopServerProvider {
++            bridgeObservation = NotificationCenter.default.publisher(for: .ManagerDevicesDidChange, object: provider)
++                .map { [weak self] _ in self?.remoteBridgeConnected }
++                .prepend(remoteBridgeConnected)
++                .removeDuplicates()
++                .dropFirst()
++                .sink { [weak self] _ in self?.notifyStatusObservers() }
++        }
+     }
+@@ -59,3 +69,3 @@ public class MinimedPumpManager: RileyLinkPumpManager {
 
 -        let deviceProvider = RileyLinkBluetoothDeviceProvider(autoConnectIDs: connectionManagerState.autoConnectIDs)
 +        let deviceProvider = LoopServerProvider(saved: connectionManagerState)
 
+@@ -68,2 +78,10 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+
++    private var bridgeObservation: AnyCancellable?
++
++    // nil 表示本机直连，不能用 RSSI 或上一次配对记录推断当前远程会话在线。
++    private var remoteBridgeConnected: Bool? {
++        guard let provider = rileyLinkDeviceProvider as? LoopServerProvider, provider.usingServer else { return nil }
++        return provider.connected
++    }
++
+     // We issue notifications at 30, 20, and 10. Indicators turn warning color at 30.
+@@ -111,2 +129,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+             notifyStatusObservers(oldStatus: oldStatus)
++        } else if oldValue.lastReconciliation != newValue.lastReconciliation, remoteBridgeConnected != nil {
++            notifyStatusObservers()
+         }
+@@ -167,2 +187,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+                 notifyStatusObservers(oldStatus: oldStatus)
++            } else if oldValue.lastContinuousReservoir != newValue.lastContinuousReservoir, remoteBridgeConnected != nil {
++                notifyStatusObservers()
+             }
+@@ -174,9 +196,12 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+
+-    private func notifyStatusObservers(oldStatus: PumpManagerStatus) {
++    private func notifyStatusObservers(oldStatus: PumpManagerStatus? = nil) {
+         let status = self.status
+-        pumpDelegate.notify { (delegate) in
+-            delegate?.pumpManager(self, didUpdate: status, oldStatus: oldStatus)
++        // 连接和同步时间不属于 PumpManagerStatus。仅刷新显示时不触发治疗状态委托。
++        if let oldStatus {
++            pumpDelegate.notify { (delegate) in
++                delegate?.pumpManager(self, didUpdate: status, oldStatus: oldStatus)
++            }
+         }
+         statusObservers.forEach { (observer) in
+-            observer.pumpManager(self, didUpdate: status, oldStatus: oldStatus)
++            observer.pumpManager(self, didUpdate: status, oldStatus: oldStatus ?? status)
+         }
+@@ -475,2 +500,7 @@ extension MinimedPumpManager {
+         if isSignalLost(at: date) {
++            if let connected = remoteBridgeConnected {
++                let bridge = connected ? "桥接在线" : "远程中断"
++                return PumpStatusHighlight(localizedMessage: "\(bridge)\n泵数据过期",
++                                           imageName: "exclamationmark.circle.fill", state: .critical)
++            }
+             return PumpStatusHighlight(
+@@ -480,2 +510,6 @@ extension MinimedPumpManager {
+         }
++        if remoteBridgeConnected == false {
++            return PumpStatusHighlight(localizedMessage: "远程连接中断",
++                                       imageName: "exclamationmark.circle.fill", state: .critical)
++        }
+         return nil
+@@ -541,2 +575,3 @@ extension MinimedPumpManager {
+             guard let delegate else {
++                completion(.failure(MinimedPumpManagerError.storageFailure))
+                 return
+@@ -1235,2 +1270,4 @@ extension MinimedPumpManager: PumpManager {
+                                 }
++                            } else {
++                                completion?(self.lastSync)
+                             }
 diff --git a/MinimedKitUI/MinimedPumpManager+UI.swift b/MinimedKitUI/MinimedPumpManager+UI.swift
 index 84df190..605c57e 100644
 --- a/MinimedKitUI/MinimedPumpManager+UI.swift

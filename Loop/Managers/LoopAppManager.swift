@@ -114,6 +114,7 @@ class LoopAppManager: NSObject {
     private let widgetLog = DiagnosticLog(category: "LoopWidgets")
 
     lazy private var cancellables = Set<AnyCancellable>()
+    private var remoteDeviceTasks: [UUID: UIBackgroundTaskIdentifier] = [:]
 
     func initialize(windowProvider: WindowProvider, launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -121,6 +122,22 @@ class LoopAppManager: NSObject {
 
         self.windowProvider = windowProvider
         self.launchOptions = launchOptions
+        // 设备插件也供扩展链接，由主应用为正在进行的会话申请有限后台时间。
+        NotificationCenter.default.publisher(for: Notification.Name("org.loopremote.LoopLink.session"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                guard let self, let id = note.object as? UUID, let active = note.userInfo?["active"] as? Bool else { return }
+                if active {
+                    guard self.remoteDeviceTasks[id] == nil else { return }
+                    let task = UIApplication.shared.beginBackgroundTask(withName: "Loop Server device session") { [weak self] in
+                        self?.endRemoteDeviceTask(id)
+                    }
+                    if task != .invalid { self.remoteDeviceTasks[id] = task }
+                } else {
+                    self.endRemoteDeviceTask(id)
+                }
+            }
+            .store(in: &cancellables)
 
         UserDefaults.standard.recordLaunchedVersion(BuildDetails.default.versionDescription)
 
@@ -129,6 +146,11 @@ class LoopAppManager: NSObject {
         }
 
         self.state = state.next
+    }
+
+    private func endRemoteDeviceTask(_ id: UUID) {
+        guard let task = remoteDeviceTasks.removeValue(forKey: id) else { return }
+        UIApplication.shared.endBackgroundTask(task)
     }
 
     func registerBackgroundTasks() {

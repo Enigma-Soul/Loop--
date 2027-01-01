@@ -18,10 +18,10 @@ index 7ab034f..6b891a1 100644
      let responseType: PeripheralManager.ResponseType
 diff --git a/RileyLinkBLEKit/LoopLinkCipher.swift b/RileyLinkBLEKit/LoopLinkCipher.swift
 new file mode 100644
-index 0000000..178bd95
+index 0000000..2cd2a20
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkCipher.swift
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,96 @@
 +import Foundation
 +import CryptoKit
 +
@@ -101,6 +101,7 @@ index 0000000..178bd95
 +    var op: String?
 +    var data: Data?
 +    var timeout: Int?
++    var elapsedMs: Int?
 +    var ok: Bool?
 +    var device: UUID?
 +    var ble: String?
@@ -200,12 +201,15 @@ index 0000000..eedf61c
 +}
 diff --git a/RileyLinkBLEKit/LoopLinkTransport.swift b/RileyLinkBLEKit/LoopLinkTransport.swift
 new file mode 100644
-index 0000000..75245dc
+index 0000000..6fb36f7
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopLinkTransport.swift
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,429 @@
 +import Foundation
 +import CryptoKit
++#if os(iOS)
++import Network
++#endif
 +
 +private final class LoopLinkRedirectPolicy: NSObject, URLSessionTaskDelegate {
 +    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -240,6 +244,7 @@ index 0000000..75245dc
 +        let ble: BLEFirmwareVersion
 +        let radio: RadioFirmwareVersion
 +        let orange: Bool
++        let connectedInMs: Int64
 +    }
 +
 +    enum Update {
@@ -251,23 +256,53 @@ index 0000000..75245dc
 +
 +    private final class Pending {
 +        let id: Int
++        let started = LoopLinkFrame.now
++        let bridgeSetup: Bool
 +        let deadline: Date
 +        let valid: (Data) -> Bool
 +        let finished = DispatchSemaphore(value: 0)
 +        var result: Result<Data, Error> = .failure(LoopLinkError.disconnected)
 +
-+        init(_ id: Int, deadline: Date, valid: @escaping (Data) -> Bool) {
++        init(_ id: Int, deadline: Date, bridgeSetup: Bool, valid: @escaping (Data) -> Bool) {
 +            self.id = id
++            self.bridgeSetup = bridgeSetup
 +            self.deadline = deadline
 +            self.valid = valid
 +        }
 +    }
 +
++    // 仅统计耗时，不记录设备命令或内容。仅在一次完整会话结束后更新界面。
++    struct SessionTiming {
++        let queued: Int64
++        var roundTrips = 0
++        var total: Int64 = 0
++        var setup: Int64 = 0
++        var watch: Int64? = 0
++
++        mutating func record(roundTrip: Int64, elapsed: Int?, bridgeSetup: Bool) {
++            roundTrips += 1
++            total += max(0, roundTrip)
++            if bridgeSetup { setup += max(0, roundTrip) }
++            if let elapsed, (0...120_000).contains(elapsed) {
++                watch = watch.map { $0 + Int64(elapsed) }
++            } else {
++                watch = nil
++            }
++        }
++    }
++
++    private var sessionTiming: SessionTiming?
++    var didFinishSession: ((SessionTiming) -> Void)?
 +    private let wire = DispatchQueue(label: "org.loopremote.LoopLink.wire")
 +    private let urlSession = URLSession(configuration: .ephemeral, delegate: LoopLinkRedirectPolicy(), delegateQueue: nil)
 +    private var pairing: LoopLinkPairing
 +    private let makeSocket: ((URLRequest) -> LoopLinkSocket)?
 +    private let savePairing: (LoopLinkPairing) throws -> Void
++    private let activityTime: () -> Date
++    #if os(iOS)
++    private let pathMonitor = NWPathMonitor()
++    private var wasOffline = false
++    #endif
 +    private var socket: LoopLinkSocket?
 +    private var timer: DispatchSourceTimer?
 +    private var retry: DispatchWorkItem?
@@ -280,18 +315,25 @@ index 0000000..75245dc
 +    private var nextID = 1
 +    private var lastMessage = Date.distantPast
 +    private var lastAuthenticated = Date.distantPast
++    private var lastAck = Date.distantPast
++    private var connectionStart: Int64 = 0
 +    private var joinedAt: Date?
 +    private var stopped = false
 +    var update: ((Update) -> Void)?
 +
-+    init(pairing: LoopLinkPairing, makeSocket: ((URLRequest) -> LoopLinkSocket)? = nil,
++    init(pairing: LoopLinkPairing, activityTime: @escaping () -> Date = Date.init,
++         makeSocket: ((URLRequest) -> LoopLinkSocket)? = nil,
 +         savePairing: @escaping (LoopLinkPairing) throws -> Void = { try $0.store() }) {
 +        self.pairing = pairing
++        self.activityTime = activityTime
 +        self.makeSocket = makeSocket
 +        self.savePairing = savePairing
 +    }
 +
 +    deinit {
++        #if os(iOS)
++        pathMonitor.cancel()
++        #endif
 +        timer?.cancel()
 +        retry?.cancel()
 +        socket?.cancel(with: .goingAway, reason: nil)
@@ -299,13 +341,45 @@ index 0000000..75245dc
 +    }
 +
 +    func start() {
++        #if os(iOS)
++        pathMonitor.pathUpdateHandler = { [weak self] path in
++            guard let self else { return }
++            let wasOffline = self.wasOffline
++            self.wasOffline = path.status != .satisfied
++            if wasOffline && !self.wasOffline { self.resumeAfterWake() }
++        }
++        pathMonitor.start(queue: wire)
++        #endif
 +        wire.async { self.connect() }
 +    }
 +
 +    func stop() {
++        #if os(iOS)
++        pathMonitor.cancel()
++        #endif
 +        wire.async {
 +            self.stopped = true
 +            self.disconnect("已断开", reconnect: false)
++        }
++    }
++
++    // 系统挂起时定时器也会暂停。回到前台或网络恢复时，不等待旧的重试退避。
++    func resumeAfterWake() {
++        wire.async {
++            guard !self.stopped else { return }
++            if self.socket == nil {
++                // 身份校验、授权或存储失败没有安排重试，不得绕过这些错误。
++                guard self.retry != nil else { return }
++                self.retry?.cancel()
++                self.retry = nil
++            } else if self.isExpired(at: self.activityTime()) {
++                self.disconnect("会话已过期，正在恢复连接", reconnect: false)
++            } else {
++                if self.epoch != nil { self.heartbeat() }
++                return
++            }
++            self.backoff = 1
++            self.connect()
 +        }
 +    }
 +
@@ -322,6 +396,7 @@ index 0000000..75245dc
 +
 +    private func connect() {
 +        guard !stopped, socket == nil else { return }
++        retry = nil
 +        var request = URLRequest(url: pairing.endpoint, timeoutInterval: 15)
 +        request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
 +        let task: LoopLinkSocket
@@ -333,7 +408,9 @@ index 0000000..75245dc
 +            task = webSocket
 +        }
 +        socket = task
-+        lastMessage = Date()
++        connectionStart = LoopLinkFrame.now
++        lastMessage = activityTime()
++        lastAck = .distantPast
 +        update?(.status("正在连接 Loop Server"))
 +        task.resume()
 +        receive(task)
@@ -356,6 +433,7 @@ index 0000000..75245dc
 +        confirmation = nil
 +        accepted = false
 +        epoch = nil
++        sessionTiming = nil
 +        nextID = 1
 +        let interrupted = pending
 +        pending = nil
@@ -368,18 +446,23 @@ index 0000000..75245dc
 +        backoff = min(30, backoff * 2)
 +    }
 +
++    private func isExpired(at now: Date) -> Bool {
++        if !(0.0..<30.0).contains(now.timeIntervalSince(lastMessage)) { return true }
++        if epoch != nil { return !(0.0..<20.0).contains(now.timeIntervalSince(lastAuthenticated)) }
++        return joinedAt.map { !(0.0..<90.0).contains(now.timeIntervalSince($0)) } ?? false
++    }
++
 +    private func heartbeat() {
 +        guard let task = socket else { return }
-+        let now = Date()
-+        if now.timeIntervalSince(lastMessage) > 30 ||
-+            (epoch != nil && now.timeIntervalSince(lastAuthenticated) > 20) ||
-+            (epoch == nil && joinedAt.map { now.timeIntervalSince($0) > 90 } == true) {
++        let now = activityTime()
++        if isExpired(at: now) {
 +            disconnect("会话过期，等待重新连接")
 +            return
 +        }
 +        if epoch == nil {
 +            send(.string("pulse"), to: task)
-+        } else {
++        } else if now.timeIntervalSince(lastAck) >= 5 {
++            // 手表收到有效回执时已经续期，单向事件则不能代替心跳。
 +            do { try send(LoopLinkFrame(kind: "ping")) }
 +            catch { disconnect("连接中断") }
 +        }
@@ -392,7 +475,7 @@ index 0000000..75245dc
 +                guard self.socket === task else { return }
 +                do {
 +                    let message = try result.get()
-+                    self.lastMessage = Date()
++                    self.lastMessage = self.activityTime()
 +                    switch message {
 +                    case .string("pulse"): break
 +                    case .string("waiting") where self.cipher == nil:
@@ -401,7 +484,7 @@ index 0000000..75245dc
 +                        let identity = try P256.KeyAgreement.PrivateKey(rawRepresentation: self.pairing.privateKey)
 +                        let channel = LoopLinkCipher(identity: identity)
 +                        self.cipher = channel
-+                        self.joinedAt = Date()
++                        self.joinedAt = self.activityTime()
 +                        self.send(.data(channel.hello), to: task)
 +                    case .data(let data):
 +                        try self.handle(data)
@@ -459,7 +542,7 @@ index 0000000..75245dc
 +        }
 +        guard accepted else { throw LoopLinkError.untrusted }
 +        let frame = try LoopLinkFrame.decode(data, using: cipher)
-+        lastAuthenticated = Date()
++        lastAuthenticated = activityTime()
 +        if epoch == nil {
 +            guard frame.kind == "ready", let id = frame.device, let orange = frame.orange,
 +                  let ble = BLEFirmwareVersion(versionString: frame.ble ?? ""), !ble.components.isEmpty,
@@ -475,7 +558,8 @@ index 0000000..75245dc
 +            let newEpoch = UUID()
 +            epoch = newEpoch
 +            backoff = 1
-+            update?(.ready(Ready(id: id, epoch: newEpoch, ble: ble, radio: radio, orange: orange)))
++            update?(.ready(Ready(id: id, epoch: newEpoch, ble: ble, radio: radio, orange: orange,
++                                connectedInMs: max(0, LoopLinkFrame.now - connectionStart))))
 +            return
 +        }
 +        guard let epoch else { throw LoopLinkError.invalid }
@@ -499,6 +583,9 @@ index 0000000..75245dc
 +                result = .failure(LoopLinkError.unavailable)
 +            }
 +            try send(LoopLinkFrame(kind: "ack", id: pending.id))
++            lastAck = activityTime()
++            sessionTiming?.record(roundTrip: LoopLinkFrame.now - pending.started,
++                                  elapsed: frame.elapsedMs, bridgeSetup: pending.bridgeSetup)
 +            self.pending = nil
 +            pending.result = result
 +            pending.finished.signal()
@@ -514,11 +601,16 @@ index 0000000..75245dc
 +        let until = Date().addingTimeInterval(timeout + 3)
 +        let call = try wire.sync { () throws -> Pending in
 +            guard !stopped, pending == nil, epoch == expected,
-+                  Date().timeIntervalSince(lastAuthenticated) < 20 else { throw LoopLinkError.disconnected }
++                  !isExpired(at: activityTime()) else { throw LoopLinkError.disconnected }
 +            guard LoopLinkFrame.isFresh(stamp) else { throw LoopLinkError.expired }
-+            let call = Pending(nextID, deadline: until, valid: valid)
++            let setup = op == "radio" && (data.first == RileyLinkCommand.resetRadioConfig.rawValue ||
++                                          data.first == RileyLinkCommand.updateRegister.rawValue)
++            let call = Pending(nextID, deadline: until, bridgeSetup: setup, valid: valid)
 +            try send(LoopLinkFrame(kind: "request", stamp: stamp, id: nextID, op: op, data: data,
 +                                   timeout: Int(ceil(timeout * 1000))))
++            if op == "begin" {
++                sessionTiming = SessionTiming(queued: max(0, call.started - stamp))
++            }
 +            pending = call
 +            nextID += 1
 +            return call
@@ -531,18 +623,27 @@ index 0000000..75245dc
 +                }
 +            }
 +        }
-+        return try call.result.get()
++        let result = try call.result.get()
++        if op == "end" {
++            wire.sync {
++                guard epoch == expected, let timing = sessionTiming else { return }
++                sessionTiming = nil
++                didFinishSession?(timing)
++            }
++        }
++        return result
 +    }
 +}
 diff --git a/RileyLinkBLEKit/LoopServerDevice.swift b/RileyLinkBLEKit/LoopServerDevice.swift
 new file mode 100644
-index 0000000..80cfad0
+index 0000000..7d231a5
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerDevice.swift
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,280 @@
 +import Foundation
 +import CoreBluetooth
 +import LoopKit
++import os.log
 +
 +// 复用原有 Command/Response 编解码，禁止把中继收包或蓝牙写成功当成无线响应。
 +final class LoopLinkCommandChannel: RileyLinkCommandChannel {
@@ -597,9 +698,15 @@ index 0000000..80cfad0
 +        var piezo = false
 +    }
 +
++    private static let log = OSLog(category: "LoopLink")
++    private static let activity = Notification.Name("org.loopremote.LoopLink.session")
 +    private let status = Locked(Status())
 +    private let queue: DispatchQueue
 +    private let transport: LoopLinkTransport
++    // 每次认证新建一个设备。只有手表已确认的设置才能在当前会话内去重。
++    private var appliedTick = Data([0])
++    private var appliedIdle = Data()
++    private var batteryReadAt: Date?
 +    public let peripheralIdentifier: UUID
 +
 +    init(_ connection: LoopLinkTransport.Ready, transport: LoopLinkTransport, queue: DispatchQueue) {
@@ -646,6 +753,13 @@ index 0000000..80cfad0
 +        let link = status.value.connection
 +        let stamp = LoopLinkFrame.now
 +        queue.async {
++            let id = UUID()
++            let started = LoopLinkFrame.now
++            NotificationCenter.default.post(name: Self.activity, object: id, userInfo: ["active": true])
++            defer {
++                NotificationCenter.default.post(name: Self.activity, object: id, userInfo: ["active": false])
++                Self.log.info("会话排队 %lld ms，总耗时 %lld ms", started - stamp, LoopLinkFrame.now - stamp)
++            }
 +            // 一组命令独占无线设备，避免在连续命令之间插入空闲监听。
 +            var active: LoopLinkTransport.Ready?
 +            if let link, self.status.value.connection?.epoch == link.epoch,
@@ -670,8 +784,18 @@ index 0000000..80cfad0
 +                done(nil)
 +                return
 +            }
++            if operation == "tick" && data == self.appliedTick { return }
++            if operation == "idle" && data == self.appliedIdle { return }
++            if operation == "battery", let last = self.batteryReadAt,
++               (0.0..<5.0).contains(Date().timeIntervalSince(last)) { return }
 +            let value = try? self.transport.request(operation, epoch: generation, data: data, stamp: stamp)
-+            done(self.status.value.connection?.epoch == generation ? value : nil)
++            guard let value, self.status.value.connection?.epoch == generation else {
++                done(nil)
++                return
++            }
++            if operation == "tick" { self.appliedTick = data }
++            if operation == "idle" { self.appliedIdle = data }
++            done(value)
 +        }
 +    }
 +
@@ -707,6 +831,7 @@ index 0000000..80cfad0
 +    public func updateBatteryLevel() {
 +        perform("battery") { result in
 +            guard let battery = result?.first, battery <= 100 else { return }
++            self.batteryReadAt = Date()
 +            self.status.mutate { $0.battery = Int(battery) }
 +            NotificationCenter.default.post(name: .DeviceBatteryLevelUpdated, object: self,
 +                userInfo: [RileyLinkBluetoothDevice.batteryLevelKey: Int(battery)])
@@ -797,10 +922,10 @@ index 0000000..80cfad0
 +}
 diff --git a/RileyLinkBLEKit/LoopServerProvider.swift b/RileyLinkBLEKit/LoopServerProvider.swift
 new file mode 100644
-index 0000000..69924e0
+index 0000000..eb9a009
 --- /dev/null
 +++ b/RileyLinkBLEKit/LoopServerProvider.swift
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,285 @@
 +import Foundation
 +import Combine
 +import LoopKit
@@ -825,6 +950,7 @@ index 0000000..69924e0
 +    private var transport: LoopLinkTransport?
 +    private var binding: UUID?
 +    @Published public private(set) var message = "请在手表上打开「手机配对」"
++    @Published public private(set) var timingSummary: String?
 +    @Published public private(set) var checkCode: String?
 +    public var usingServer: Bool { state.value.remote }
 +    public var connected: Bool { state.value.device?.isConnected == true }
@@ -837,12 +963,17 @@ index 0000000..69924e0
 +        local.delegate = self
 +        NotificationCenter.default.addObserver(self, selector: #selector(localChanged),
 +                                               name: .ManagerDevicesDidChange, object: local)
++        #if os(iOS)
++        // 也覆盖首次配对后的同一次启动。只利用系统已经给 Loop 的运行机会。
++        for name in [UIApplication.willEnterForegroundNotification,
++                     UIApplication.protectedDataDidBecomeAvailableNotification,
++                     GlucoseStore.glucoseSamplesDidChange] {
++            NotificationCenter.default.addObserver(self, selector: #selector(applicationWoke),
++                                                   name: name, object: nil)
++        }
++        #endif
 +        if binding != nil {
 +            state.mutate { $0.remote = true }
-+            #if os(iOS)
-+            NotificationCenter.default.addObserver(self, selector: #selector(restorePairing),
-+                                                   name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
-+            #endif
 +            restorePairing()
 +        }
 +    }
@@ -851,6 +982,15 @@ index 0000000..69924e0
 +
 +    @objc private func localChanged() {
 +        if !usingServer { devicesChanged() }
++    }
++
++    @objc private func applicationWoke() {
++        guard usingServer else { return }
++        DispatchQueue.main.async { [weak self] in
++            guard let self, self.usingServer else { return }
++            if self.canRestorePairing { self.restorePairing() }
++            else { self.transport?.resumeAfterWake() }
++        }
 +    }
 +
 +    private func devicesChanged() {
@@ -899,6 +1039,15 @@ index 0000000..69924e0
 +    private func start(_ config: LoopLinkPairing) {
 +        let channel = LoopLinkTransport(pairing: config)
 +        transport = channel
++        channel.didFinishSession = { [weak self, weak channel] timing in
++            DispatchQueue.main.async {
++                guard let self, let channel, self.transport === channel, self.connected else { return }
++                var text = "上次通信排队 \(timing.queued) ms，\(timing.roundTrips) 次往返合计 \(timing.total) ms"
++                if timing.setup > 0 { text += "，其中桥接配置 \(timing.setup) ms" }
++                if let watch = timing.watch { text += "\n手表与设备处理合计 \(watch) ms" }
++                self.timingSummary = text
++            }
++        }
 +        channel.update = { [weak self, weak channel] update in
 +            DispatchQueue.main.async {
 +                guard let self, let channel, self.transport === channel else { return }
@@ -917,6 +1066,7 @@ index 0000000..69924e0
 +        transport?.stop()
 +        transport = nil
 +        checkCode = nil
++        timingSummary = nil
 +        state.value.device?.invalidate()
 +        state.mutate { $0.device = nil }
 +        if let binding {
@@ -941,6 +1091,7 @@ index 0000000..69924e0
 +        switch update {
 +        case .status(let text):
 +            checkCode = nil
++            timingSummary = nil
 +            if let device = state.value.device {
 +                state.mutate { $0.device = nil }
 +                device.invalidate()
@@ -961,10 +1112,11 @@ index 0000000..69924e0
 +                saved.loopServerID = link.id
 +                delegate?.rileylinkDeviceProvider(self, didChange: saved)
 +            }
-+            device.setTick(preferences.tick)
-+            device.listen(preferences.idle)
++            // 新手表会话默认关闭计时和监听。先完成状态读取，避免电量查询卡在监听窗口后面。
++            if preferences.tick { device.setTick(true) }
 +            device.updateBatteryLevel()
-+            message = "已连接 · \(link.orange ? "OrangeLink" : "RileyLink")\n\(device.rlFirmwareDescription)"
++            if case .enabled = preferences.idle { device.listen(preferences.idle) }
++            message = "已连接 · \(link.orange ? "OrangeLink" : "RileyLink")\n\(device.rlFirmwareDescription)\n建立连接 \(link.connectedInMs) ms"
 +            devicesChanged()
 +            NotificationCenter.default.post(name: .DeviceConnectionStateDidChange, object: device)
 +        case .event(let epoch, let operation, let data, let stamp):
@@ -1196,7 +1348,7 @@ index 13948a2..6a90aa0 100644
 +        deviceCell.connectSwitch?.isHidden = device is LoopServerDevice
          deviceCell.connectSwitch?.addTarget(self, action: #selector(deviceConnectionChanged(_:)), for: .valueChanged)
 diff --git a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
-index a879bc4..9580f60 100644
+index a879bc4..a3140f0 100644
 --- a/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
 +++ b/RileyLinkKitUI/RileyLinkSetupTableViewController.swift
 @@ -7,2 +7,6 @@
@@ -1265,7 +1417,7 @@ index a879bc4..9580f60 100644
 +            return provider.connected
 +        }
          #if targetEnvironment(simulator)
-@@ -167 +199,157 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
+@@ -167 +199,160 @@ public class RileyLinkSetupTableViewController: SetupTableViewController {
  }
 +
 +private struct PairingScanner: UIViewControllerRepresentable {
@@ -1356,6 +1508,9 @@ index a879bc4..9580f60 100644
 +        Form {
 +            Section {
 +                Text(error ?? provider.message)
++                if let timing = provider.timingSummary {
++                    Text(timing).font(.footnote).foregroundColor(.secondary)
++                }
 +                if let code = provider.checkCode {
 +                    Text(code).font(.title.monospaced())
 +                    Button("两端一致，确认配对") { provider.approve(code) }
