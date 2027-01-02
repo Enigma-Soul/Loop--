@@ -115,6 +115,8 @@ class LoopAppManager: NSObject {
 
     lazy private var cancellables = Set<AnyCancellable>()
     private var remoteDeviceTasks: [UUID: UIBackgroundTaskIdentifier] = [:]
+    private static let serverRefreshID = "com.loopkit.background-task.loop-server.refresh"
+    private var serverRefreshTask: BGAppRefreshTask?
 
     func initialize(windowProvider: WindowProvider, launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -127,15 +129,16 @@ class LoopAppManager: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] note in
                 guard let self, let id = note.object as? UUID, let active = note.userInfo?["active"] as? Bool else { return }
-                if active {
-                    guard self.remoteDeviceTasks[id] == nil else { return }
-                    let task = UIApplication.shared.beginBackgroundTask(withName: "Loop Server device session") { [weak self] in
-                        self?.endRemoteDeviceTask(id)
-                    }
-                    if task != .invalid { self.remoteDeviceTasks[id] = task }
-                } else {
-                    self.endRemoteDeviceTask(id)
-                }
+                if active { self.beginRemoteDeviceTask(id) }
+                else { self.endRemoteDeviceTask(id) }
+            }
+            .store(in: &cancellables)
+
+        // 利用已有的健康数据唤醒，在后台为认证和恢复连接留出有限时间。
+        NotificationCenter.default.publisher(for: GlucoseStore.glucoseSamplesDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                if UIApplication.shared.applicationState == .background { self?.checkBackgroundConnection() }
             }
             .store(in: &cancellables)
 
@@ -148,12 +151,28 @@ class LoopAppManager: NSObject {
         self.state = state.next
     }
 
+    private func beginRemoteDeviceTask(_ id: UUID) {
+        guard remoteDeviceTasks[id] == nil else { return }
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Loop Server device session") { [weak self] in
+            self?.endRemoteDeviceTask(id)
+        }
+        if task != .invalid { remoteDeviceTasks[id] = task }
+    }
+
     private func endRemoteDeviceTask(_ id: UUID) {
         guard let task = remoteDeviceTasks.removeValue(forKey: id) else { return }
         UIApplication.shared.endBackgroundTask(task)
     }
 
     func registerBackgroundTasks() {
+        let serverRegistered = BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.serverRefreshID, using: .main) { [weak self] task in
+            guard let self, let refresh = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.runServerRefresh(refresh)
+        }
+        if !serverRegistered { log.error("Loop Server 后台刷新注册失败") }
         let taskIdentifier = CriticalEventLogExportManager.historicalExportBackgroundTaskIdentifier
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: .main) { task in
             guard let criticalEventLogExportManager = self.criticalEventLogExportManager,
@@ -748,11 +767,60 @@ class LoopAppManager: NSObject {
     }
 
     func willEnterForeground() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.serverRefreshID)
         analyticsServicesManager.didEnterForeground()
     }
 
     func didEnterBackground() {
         analyticsServicesManager.didEnterBackground()
+        scheduleServerRefresh()
+        checkBackgroundConnection()
+    }
+
+    private var remotePump: LoopServerBackgroundRefreshing? {
+        guard let pump = deviceDataManager?.pumpManager, pump.isOnboarded,
+              let remote = pump as? LoopServerBackgroundRefreshing, remote.usesLoopServer else { return nil }
+        return remote
+    }
+
+    // 系统决定实际唤醒时间。仅为已配置的远程连接申请下一轮刷新。
+    private func scheduleServerRefresh() {
+        guard remotePump != nil else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.serverRefreshID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
+        do { try BGTaskScheduler.shared.submit(request) }
+        catch { log.error("Loop Server 后台刷新调度不可用") }
+    }
+
+    private func checkBackgroundConnection() {
+        guard let pump = remotePump else { return }
+        let id = UUID()
+        beginRemoteDeviceTask(id)
+        pump.verifyLoopServer { [weak self] _ in
+            DispatchQueue.main.async { self?.endRemoteDeviceTask(id) }
+        }
+    }
+
+    private func runServerRefresh(_ task: BGAppRefreshTask) {
+        guard serverRefreshTask == nil, let pump = remotePump else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+        serverRefreshTask = task
+        scheduleServerRefresh()
+        task.expirationHandler = { [weak self, weak task] in
+            DispatchQueue.main.async { self?.finishServerRefresh(task, success: false) }
+        }
+        pump.verifyLoopServer { [weak self, weak task] verified in
+            DispatchQueue.main.async { self?.finishServerRefresh(task, success: verified) }
+        }
+    }
+
+    private func finishServerRefresh(_ task: BGAppRefreshTask?, success: Bool) {
+        guard let task, serverRefreshTask === task else { return }
+        serverRefreshTask = nil
+        task.expirationHandler = nil
+        task.setTaskCompleted(success: success)
     }
 
     func didReceiveTouch() {
@@ -778,6 +846,7 @@ class LoopAppManager: NSObject {
             return false
         }
         servicesManager.handleRemoteNotification(notification)
+        if UIApplication.shared.applicationState == .background { checkBackgroundConnection() }
         return true
     }
     

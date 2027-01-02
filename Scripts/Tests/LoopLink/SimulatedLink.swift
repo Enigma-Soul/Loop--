@@ -21,6 +21,7 @@ private final class SimulatedSocket: LoopLinkSocket {
     private var running = false
     private(set) var operations: [String] = []
     private(set) var pings = 0
+    var ignorePings = false
 
     init(_ identity: P256.KeyAgreement.PrivateKey, id: UUID, drop: Bool) {
         self.identity = identity
@@ -95,6 +96,7 @@ private final class SimulatedSocket: LoopLinkSocket {
                                    radio: "subg_rfspy 2.3", orange: false))
         case "ping":
             pings += 1
+            if ignorePings { return }
             try emit(LoopLinkFrame(kind: "pong"))
         case "ack":
             precondition(pending == frame.id)
@@ -260,7 +262,21 @@ func testDeviceSession() throws {
     print("Loop Server device session, interruption and stale-session checks passed")
 }
 
+private func checkTimingPeaks() {
+    var sample = LoopLinkTransport.SessionTiming(enqueuedAt: 100, queued: 10)
+    sample.record(started: 110, finished: 200, elapsed: 80, bridgeSetup: false)
+    precondition(sample.longestWasBegin && sample.longest == 90 && sample.longestWatch == 80)
+    sample.record(started: 230, finished: 330, elapsed: 20, bridgeSetup: true)
+    sample.record(started: 330, finished: 335, elapsed: nil, bridgeSetup: false)
+    precondition(!sample.longestWasBegin && sample.longest == 100 && sample.longestWatch == 20)
+    precondition(sample.duration == 235 && sample.total == 195 && sample.setup == 100 && sample.watch == nil)
+    // 手机时间回拨，且本次最慢往返没有可用的手表计时。
+    sample.record(started: 120, finished: 240, elapsed: -1, bridgeSetup: false)
+    precondition(sample.duration == sample.queued + sample.total && sample.longestWatch == nil)
+}
+
 func testResumeAndHousekeeping() throws {
+    checkTimingPeaks()
     let id = UUID()
     let identity = P256.KeyAgreement.PrivateKey()
     var binding = try LoopLinkPairing(link: "https://example.invalid", token: String(repeating: "z", count: 32))
@@ -281,8 +297,8 @@ func testResumeAndHousekeeping() throws {
             ready.signal()
         }
     }
-    var timing: LoopLinkTransport.SessionTiming?
-    channel.didFinishSession = { timing = $0 }
+    var timings: [LoopLinkTransport.SessionTiming] = []
+    channel.didFinishSession = { timings.append($0) }
     channel.start()
     precondition(ready.wait(timeout: .now() + 5) == .success)
     let first = active!
@@ -306,23 +322,101 @@ func testResumeAndHousekeeping() throws {
     }
     queue.sync {}
     precondition(sockets.count == 1 && sockets[0].pings == 0)
-    precondition(timing?.roundTrips == 3 && timing?.watch == 21)
+    precondition(timings.count == 1 && timings[0].roundTrips == 3 && timings[0].watch == 21)
     precondition(sockets[0].operations == ["tick", "battery", "idle", "begin", "radio", "end"])
+    device.runSession(withName: "连续只读请求与手机本地处理") { session in
+        let register = try? session.readRegister(.pktlen)
+        Thread.sleep(forTimeInterval: 0.05)
+        let stats = try? session.getRileyLinkStatistics()
+        precondition(register == 7 && stats?.packetRxCount == 0)
+    }
+    queue.sync {}
+    precondition(timings.count == 2 && timings[0].roundTrips == 3)
+    let next = timings[1]
+    precondition(next.roundTrips == 4 && next.watch == 28 && next.longestWatch == 7)
+    precondition(next.longest <= next.total && next.duration >= next.queued + next.total + 40)
+    precondition(sockets.count == 1 && sockets[0].operations.suffix(4) == ["begin", "radio", "radio", "end"])
+    let checked = DispatchSemaphore(value: 0)
+    let before = sockets[0].operations
+    channel.resumeAfterWake(verify: { verified in
+        precondition(verified)
+        checked.signal()
+    })
+    precondition(checked.wait(timeout: .now() + 3) == .success)
+    precondition(sockets[0].pings == 1 && sockets[0].operations == before)
     // 系统挂起超过会话寿命，唤醒必须直接重建，旧请求不得送至新连接。
     time.value = time.value.addingTimeInterval(21)
     expectFailure { try channel.request("battery", epoch: first.epoch) }
-    channel.resumeAfterWake()
+    channel.resumeAfterWake(verify: { verified in
+        precondition(verified)
+        checked.signal()
+    })
     channel.resumeAfterWake()
     precondition(ready.wait(timeout: .now() + 5) == .success)
+    precondition(checked.wait(timeout: .now() + 3) == .success)
     let second = active!
     precondition(first.id == second.id && first.epoch != second.epoch)
     expectFailure { try channel.request("battery", epoch: first.epoch) }
     precondition(sockets.count == 2 && sockets[1].operations.isEmpty)
     let battery = try channel.request("battery", epoch: second.epoch)
     precondition(battery == Data([76]))
+    sockets[1].ignorePings = true
+    // 同时验证只需一个探测。退出时两个请求都必须失败。
+    let count = sockets[1].pings
+    for _ in 0..<2 {
+        channel.resumeAfterWake(verify: { verified in
+            precondition(!verified)
+            checked.signal()
+        })
+    }
     channel.stop()
+    for _ in 0..<2 { precondition(checked.wait(timeout: .now() + 3) == .success) }
+    precondition(sockets[1].pings == count + 1 && sockets[1].operations == ["battery"])
     channel.resumeAfterWake()
     expectFailure { try channel.request("battery", epoch: second.epoch) }
     precondition(sockets.count == 2)
     print("Loop Server foreground resume, session timing and request coalescing passed")
+}
+
+func testRemoteRefresh() {
+    let gate = RemotePumpRefresh()
+    let first = NSObject(), second = NSObject()
+    let now = Date()
+    var finish: RemotePumpRefresh.Completion?
+    var callbacks = 0
+    var rechecks = 0
+    for _ in 0..<3 {
+        gate.perform(on: first, at: now, reconnect: true, completion: { date in
+            precondition(date == now)
+            callbacks += 1
+        }) { done in
+            precondition(finish == nil)
+            finish = done
+        }
+    }
+    for _ in 0..<2 {
+        gate.perform(on: second, at: now, reconnect: true, completion: nil, recheck: { rechecks += 1 }) { _ in
+            fatalError("新连接不能并发读取或复用旧会话")
+        }
+    }
+    finish?(now)
+    finish?(now)
+    precondition(callbacks == 3 && rechecks == 1)
+    gate.perform(on: second, at: now, reconnect: true, completion: nil) { done in
+        callbacks += 1
+        done(now)
+    }
+    gate.perform(on: second, at: now.addingTimeInterval(59), reconnect: true, completion: nil) { _ in
+        fatalError("网络切换不能连续唤醒设备")
+    }
+    gate.receivedSentry(at: now.addingTimeInterval(60))
+    gate.perform(on: second, at: now.addingTimeInterval(70), reconnect: false, completion: nil) { _ in
+        fatalError("不能打断 MySentry 接收")
+    }
+    gate.perform(on: second, at: now.addingTimeInterval(71), reconnect: true, completion: nil) { done in
+        callbacks += 1
+        done(nil)
+    }
+    precondition(callbacks == 5)
+    print("Loop Server background validation and remote pump refresh checks passed")
 }

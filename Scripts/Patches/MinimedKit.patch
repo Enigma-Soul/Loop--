@@ -1,12 +1,32 @@
+diff --git a/MinimedKit.xcodeproj/project.pbxproj b/MinimedKit.xcodeproj/project.pbxproj
+index 8fc0681..fdc2f29 100644
+--- a/MinimedKit.xcodeproj/project.pbxproj
++++ b/MinimedKit.xcodeproj/project.pbxproj
+@@ -100,2 +100,3 @@
+ 		C1E34A3929C7A98F009A50A5 /* MinimedPumpManagerRecents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E3494629C7A98C009A50A5 /* MinimedPumpManagerRecents.swift */; };
++		AB05A011D10E4157B70B2101 /* RemotePumpRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB05A011D10E4157B70B2102 /* RemotePumpRefresh.swift */; };
+ 		C1E34A3A29C7A98F009A50A5 /* EnliteSensorDisplayable.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E3494729C7A98C009A50A5 /* EnliteSensorDisplayable.swift */; };
+@@ -446,2 +447,3 @@
+ 		C1E3494629C7A98C009A50A5 /* MinimedPumpManagerRecents.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MinimedPumpManagerRecents.swift; sourceTree = "<group>"; };
++		AB05A011D10E4157B70B2102 /* RemotePumpRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePumpRefresh.swift; sourceTree = "<group>"; };
+ 		C1E3494729C7A98C009A50A5 /* EnliteSensorDisplayable.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = EnliteSensorDisplayable.swift; sourceTree = "<group>"; };
+@@ -893,2 +895,3 @@
+ 				C1E3494629C7A98C009A50A5 /* MinimedPumpManagerRecents.swift */,
++				AB05A011D10E4157B70B2102 /* RemotePumpRefresh.swift */,
+ 				C1E3494529C7A98C009A50A5 /* MinimedPumpManagerState.swift */,
+@@ -1536,2 +1539,3 @@
+ 				C1E34A3929C7A98F009A50A5 /* MinimedPumpManagerRecents.swift in Sources */,
++				AB05A011D10E4157B70B2101 /* RemotePumpRefresh.swift in Sources */,
+ 				C1E34ACF29C7A98F009A50A5 /* PumpRegion.swift in Sources */,
 diff --git a/MinimedKit/PumpManager/MinimedPumpManager.swift b/MinimedKit/PumpManager/MinimedPumpManager.swift
-index 4e3c7e9..e647dde 100644
+index 4e3c7e9..2a1fde0 100644
 --- a/MinimedKit/PumpManager/MinimedPumpManager.swift
 +++ b/MinimedKit/PumpManager/MinimedPumpManager.swift
 @@ -7,2 +7,3 @@
 
 +import Combine
  import HealthKit
-@@ -50,2 +51,11 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -50,2 +51,14 @@ public class MinimedPumpManager: RileyLinkPumpManager {
          self.rileyLinkDeviceProvider.idleListeningState = idleListeningEnabled ? MinimedPumpManagerState.idleListeningEnabledDefaults : .disabled
 +
 +        if let provider = rileyLinkDeviceProvider as? LoopServerProvider {
@@ -15,17 +35,21 @@ index 4e3c7e9..e647dde 100644
 +                .prepend(remoteBridgeConnected)
 +                .removeDuplicates()
 +                .dropFirst()
-+                .sink { [weak self] _ in self?.notifyStatusObservers() }
++                .sink { [weak self] connected in
++                    self?.notifyStatusObservers()
++                    if connected == true { self?.refreshAfterConnection() }
++                }
 +        }
      }
-@@ -59,3 +69,3 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -59,3 +72,3 @@ public class MinimedPumpManager: RileyLinkPumpManager {
 
 -        let deviceProvider = RileyLinkBluetoothDeviceProvider(autoConnectIDs: connectionManagerState.autoConnectIDs)
 +        let deviceProvider = LoopServerProvider(saved: connectionManagerState)
 
-@@ -68,2 +78,10 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -68,2 +81,11 @@ public class MinimedPumpManager: RileyLinkPumpManager {
 
 +    private var bridgeObservation: AnyCancellable?
++    private let remoteRefresh = RemotePumpRefresh()
 +
 +    // nil 表示本机直连，不能用 RSSI 或上一次配对记录推断当前远程会话在线。
 +    private var remoteBridgeConnected: Bool? {
@@ -34,17 +58,17 @@ index 4e3c7e9..e647dde 100644
 +    }
 +
      // We issue notifications at 30, 20, and 10. Indicators turn warning color at 30.
-@@ -111,2 +129,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -111,2 +133,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
              notifyStatusObservers(oldStatus: oldStatus)
 +        } else if oldValue.lastReconciliation != newValue.lastReconciliation, remoteBridgeConnected != nil {
 +            notifyStatusObservers()
          }
-@@ -167,2 +187,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -167,2 +191,4 @@ public class MinimedPumpManager: RileyLinkPumpManager {
                  notifyStatusObservers(oldStatus: oldStatus)
 +            } else if oldValue.lastContinuousReservoir != newValue.lastContinuousReservoir, remoteBridgeConnected != nil {
 +                notifyStatusObservers()
              }
-@@ -174,9 +196,12 @@ public class MinimedPumpManager: RileyLinkPumpManager {
+@@ -174,9 +200,12 @@ public class MinimedPumpManager: RileyLinkPumpManager {
 
 -    private func notifyStatusObservers(oldStatus: PumpManagerStatus) {
 +    private func notifyStatusObservers(oldStatus: PumpManagerStatus? = nil) {
@@ -61,7 +85,11 @@ index 4e3c7e9..e647dde 100644
 -            observer.pumpManager(self, didUpdate: status, oldStatus: oldStatus)
 +            observer.pumpManager(self, didUpdate: status, oldStatus: oldStatus ?? status)
          }
-@@ -475,2 +500,7 @@ extension MinimedPumpManager {
+@@ -424,2 +453,3 @@ extension MinimedPumpManager {
+         
++        if device is LoopServerDevice { remoteRefresh.receivedSentry(at: dateGenerator()) }
+         recents.latestPumpStatusFromMySentry = status
+@@ -475,2 +505,7 @@ extension MinimedPumpManager {
          if isSignalLost(at: date) {
 +            if let connected = remoteBridgeConnected {
 +                let bridge = connected ? "桥接在线" : "远程中断"
@@ -69,22 +97,342 @@ index 4e3c7e9..e647dde 100644
 +                                           imageName: "exclamationmark.circle.fill", state: .critical)
 +            }
              return PumpStatusHighlight(
-@@ -480,2 +510,6 @@ extension MinimedPumpManager {
+@@ -480,2 +515,6 @@ extension MinimedPumpManager {
          }
 +        if remoteBridgeConnected == false {
 +            return PumpStatusHighlight(localizedMessage: "远程连接中断",
 +                                       imageName: "exclamationmark.circle.fill", state: .critical)
 +        }
          return nil
-@@ -541,2 +575,3 @@ extension MinimedPumpManager {
+@@ -541,2 +580,3 @@ extension MinimedPumpManager {
              guard let delegate else {
 +                completion(.failure(MinimedPumpManagerError.storageFailure))
                  return
-@@ -1235,2 +1270,4 @@ extension MinimedPumpManager: PumpManager {
+@@ -667,3 +707,3 @@ extension MinimedPumpManager {
+
+-    private func reconcilePendingDosesWith(_ events: [NewPumpEvent], fetchedAt: Date) -> [NewPumpEvent] {
++    private func reconcilePendingDosesWith(_ events: [NewPumpEvent], fetchedAt: Date, deferSync: Bool) -> [NewPumpEvent] {
+         // Must be called from the sessionQueue
+@@ -672,3 +712,3 @@ extension MinimedPumpManager {
+             let result = MinimedPumpManager.reconcilePendingDosesWith(events, reconciliationMappings: state.reconciliationMappings, pendingDoses: allPending)
+-            state.lastReconciliation = dateGenerator()
++            if !deferSync { state.lastReconciliation = dateGenerator() }
+             
+@@ -733,3 +773,3 @@ extension MinimedPumpManager {
+     ///   - error: An error describing why the fetch and/or store failed
+-    private func fetchPumpHistory(_ completion: @escaping (_ error: Error?) -> Void) {
++    private func fetchPumpHistory(matching remote: LoopServerDevice?, recovery: Bool, _ completion: @escaping (_ error: Error?) -> Void) {
+         guard let insulinType = insulinType else {
+@@ -741,3 +781,4 @@ extension MinimedPumpManager {
+             guard let startDate = await self.pumpDelegate.delegate?.startDateToFilterNewPumpEvents(for: self) else {
+-                preconditionFailure("pumpManagerDelegate cannot be nil")
++                completion(MinimedPumpManagerError.storageFailure)
++                return
+             }
+@@ -745,3 +786,4 @@ extension MinimedPumpManager {
+             self.rileyLinkDeviceProvider.getDevices { (devices) in
+-                guard let device = devices.firstConnected else {
++                guard let device = devices.firstConnected,
++                      remote == nil || remote === (device as? LoopServerDevice) else {
+                     completion(PumpManagerError.connection(MinimedPumpManagerError.noRileyLink))
+@@ -763,3 +805,4 @@ extension MinimedPumpManager {
+                         // During reconciliation, some pump events may be reconciled as pending doses and removed. Remaining events should be annotated with current insulinType
+-                        let remainingHistoryEvents = self.reconcilePendingDosesWith(newPumpEvents, fetchedAt: self.dateGenerator()).map { (event) -> NewPumpEvent in
++                        let fetchedAt = self.dateGenerator()
++                        let remainingHistoryEvents = self.reconcilePendingDosesWith(newPumpEvents, fetchedAt: fetchedAt, deferSync: remote != nil).map { (event) -> NewPumpEvent in
+                             var dose = event.dose
+@@ -776,3 +819,4 @@ extension MinimedPumpManager {
+                             guard let delegate = delegate else {
+-                                preconditionFailure("pumpManagerDelegate cannot be nil")
++                                completion(MinimedPumpManagerError.storageFailure)
++                                return
+                             }
+@@ -784,3 +828,4 @@ extension MinimedPumpManager {
+                             do {
+-                                try await delegate.pumpManager(self, hasNewPumpEvents: remainingHistoryEvents + pendingEvents, lastReconciliation: self.state.lastReconciliation, replacePendingEvents: true)
++                                let sync = remote == nil ? self.state.lastReconciliation : fetchedAt
++                                try await delegate.pumpManager(self, hasNewPumpEvents: remainingHistoryEvents + pendingEvents, lastReconciliation: sync, replacePendingEvents: true)
+                             } catch {
+@@ -791,2 +836,6 @@ extension MinimedPumpManager {
+                             self.setState({ (state) in
++                                // 历史确实入库后才更新远程同步时间；迟到的回调不能倒退时间。
++                                if remote != nil, fetchedAt > (state.lastReconciliation ?? .distantPast) {
++                                    state.lastReconciliation = fetchedAt
++                                }
+                                 // Remove any pending doses that have been reconciled and are finished
+@@ -808,4 +857,3 @@ extension MinimedPumpManager {
+                     } catch let error {
+-                        self.troubleshootPumpComms(using: device)
+-
++                        if !recovery { self.troubleshootPumpComms(using: device) }
+                         completion(PumpManagerError.communication(error as? LocalizedError))
+@@ -952,2 +1000,17 @@ extension MinimedPumpManager {
+ // MARK: - PumpManager
++extension MinimedPumpManager: LoopServerBackgroundRefreshing {
++    public var usesLoopServer: Bool { remoteBridgeConnected != nil && state.rileyLinkConnectionState?.loopServerID != nil }
++
++    public func verifyLoopServer(_ completion: @escaping (Bool) -> Void) {
++        guard usesLoopServer, let provider = rileyLinkDeviceProvider as? LoopServerProvider else {
++            completion(false)
++            return
++        }
++        provider.verifyRemoteConnection { [weak self] verified in
++            if verified { self?.refreshAfterConnection() }
++            completion(verified)
++        }
++    }
++}
++
+ extension MinimedPumpManager: PumpManager {
+@@ -1118,2 +1181,3 @@ extension MinimedPumpManager: PumpManager {
+             pumpDelegate.delegate = newValue
++            if newValue != nil { refreshAfterConnection() }
+         }
+@@ -1165,7 +1229,7 @@ extension MinimedPumpManager: PumpManager {
+
+-        // Refresh the RileyLink/EmaLink/OrangeLink battery level each cycle. Without MySentry this was
+-        // otherwise only read when the device detail screen was opened.
+-        checkRileyLinkBattery()
+-
+-        guard isPumpDataStale else {
++        let stale = isPumpDataStale
++        let missingSync = remoteBridgeConnected == true && isSignalLost(at: dateGenerator())
++        // 远程状态读取不排在电量查询和下一轮空闲监听之后。
++        if remoteBridgeConnected == nil || (!stale && !missingSync) { checkRileyLinkBattery() }
++        guard stale || missingSync else {
+             log.default("Pump data is not stale: lastSync = %{public}@", String(describing: self.lastSync))
+@@ -1176,8 +1240,22 @@ extension MinimedPumpManager: PumpManager {
+         log.default("Pump data is stale, fetching.")
+-        refreshPumpData(completion)
++        refreshPumpData(completion, origin: stale ? .scheduled : .reconnect)
+     }
+
+-    private func refreshPumpData(_ completion: ((Date?) -> Void)?) {
++    private enum RefreshOrigin { case scheduled, reconnect, recovery }
++
++    private func refreshAfterConnection() {
++        guard remoteBridgeConnected == true, isOnboarded, pumpManagerDelegate != nil,
++              isSignalLost(at: dateGenerator()) else { return }
++        refreshPumpData(nil, origin: .reconnect)
++    }
++
++    public func refreshRemotePumpData(completion: @escaping (Date?) -> Void) {
++        guard remoteBridgeConnected == true else { completion(nil); return }
++        refreshPumpData(completion, origin: .recovery)
++    }
++
++    private func refreshPumpData(_ completion: ((Date?) -> Void)?, origin: RefreshOrigin = .scheduled) {
+         rileyLinkDeviceProvider.getDevices { (devices) in
+             guard let device = devices.firstConnected else {
++                if origin != .scheduled { completion?(nil); return }
+                 let error = PumpManagerError.connection(MinimedPumpManagerError.noRileyLink)
+@@ -1191,57 +1269,87 @@ extension MinimedPumpManager: PumpManager {
+
+-            self.pumpOps.runSession(withName: "Get Pump Status", using: device) { (session) in
+-                do {
++            guard let remote = device as? LoopServerDevice else {
++                guard origin == .scheduled else { completion?(nil); return }
++                self.readPumpData(using: device, recovery: false, completion: completion)
++                return
++            }
++            if origin != .scheduled {
++                let recent = self.recents
++                guard self.isOnboarded, self.pumpManagerDelegate != nil, remote.isConnected,
++                      recent.suspendEngageState == .stable, recent.tempBasalEngageState == .stable,
++                      case .noBolus = self.status.bolusState else { completion?(nil); return }
++            }
++            self.remoteRefresh.perform(on: remote, at: self.dateGenerator(), reconnect: origin == .reconnect,
++                                       completion: completion, recheck: { [weak self] in self?.refreshAfterConnection() }) { finish in
++                self.readPumpData(using: remote, recovery: origin != .scheduled) { date in
++                    finish(remote.isConnected ? date : nil)
++                    if remote.isConnected { remote.updateBatteryLevel() }
++                }
++            }
++        }
++    }
+
+-                    let status = try session.getCurrentPumpStatus()
+-                    guard var date = status.clock.date else {
+-                        assertionFailure("Could not interpret a valid date from \(status.clock) in the system calendar")
+-                        throw PumpManagerError.configuration(MinimedPumpManagerError.noDate)
+-                    }
++    private func readPumpData(using device: RileyLinkDevice, recovery: Bool, completion: ((Date?) -> Void)?) {
++        self.pumpOps.runSession(withName: "Get Pump Status", using: device) { (session) in
++            do {
+
+-                    // Initialize basal schedule, if unset
+-                    if self.state.basalSchedule.entries.count == 0, let basalSchedule = try? session.getBasalSchedule() {
+-                        self.setState { state in
+-                            state.basalSchedule = basalSchedule
+-                        }
+-                    }
++                let status = try session.getCurrentPumpStatus()
++                guard var date = status.clock.date else {
++                    assertionFailure("Could not interpret a valid date from \(status.clock) in the system calendar")
++                    throw PumpManagerError.configuration(MinimedPumpManagerError.noDate)
++                }
+
+-                    // Check if the clock should be reset
+-                    if abs(date.timeIntervalSince(self.dateGenerator())) > .seconds(20) {
+-                        self.log.error("Pump clock is more than 20 seconds off. Resetting.")
+-                        self.pumpDelegate.notify({ (delegate) in
+-                            await delegate?.pumpManager(self, didAdjustPumpClockBy: date.timeIntervalSinceNow)
+-                        })
+-                        try session.setTimeToNow()
++                // Initialize basal schedule, if unset
++                if !recovery, self.state.basalSchedule.entries.count == 0, let basalSchedule = try? session.getBasalSchedule() {
++                    self.setState { state in
++                        state.basalSchedule = basalSchedule
++                    }
++                }
+
+-                        guard let newDate = try session.getTime().date else {
+-                            throw PumpManagerError.configuration(MinimedPumpManagerError.noDate)
+-                        }
++                // Check if the clock should be reset
++                if abs(date.timeIntervalSince(self.dateGenerator())) > .seconds(20) {
++                    // 补读只取状态与历史，不能因重连自动改泵时钟。
++                    if recovery {
++                        self.log.error("泵时钟偏差过大，未同步远程数据")
++                        completion?(nil)
++                        return
++                    }
++                    self.log.error("Pump clock is more than 20 seconds off. Resetting.")
++                    self.pumpDelegate.notify({ (delegate) in
++                        await delegate?.pumpManager(self, didAdjustPumpClockBy: date.timeIntervalSinceNow)
++                    })
++                    try session.setTimeToNow()
+
+-                        date = newDate
++                    guard let newDate = try session.getTime().date else {
++                        throw PumpManagerError.configuration(MinimedPumpManagerError.noDate)
+                     }
+-                    self.recents.latestPumpStatus = status
+
+-                    self.updateReservoirVolume(status.reservoir, at: date) { result in
+-                        switch result {
+-                        case .failure:
+-                            completion?(self.lastSync)
+-                        case .success(let areStoredValuesContinuous):
+-                            if self.state.preferredInsulinDataSource == .pumpHistory || !areStoredValuesContinuous {
+-                                self.fetchPumpHistory { (error) in
+-                                    if let error = error {
+-                                        self.log.error("fetchPumpHistory failed: %{public}@", String(describing: error))
+-                                    }
+-                                    completion?(self.lastSync)
++                    date = newDate
++                }
++                self.recents.latestPumpStatus = status
++
++                self.updateReservoirVolume(status.reservoir, at: date) { result in
++                    switch result {
++                    case .failure:
++                        completion?(self.lastSync)
++                    case .success(let areStoredValuesContinuous):
++                        if self.state.preferredInsulinDataSource == .pumpHistory || !areStoredValuesContinuous {
++                            self.fetchPumpHistory(matching: device as? LoopServerDevice, recovery: recovery) { (error) in
++                                if let error = error {
++                                    self.log.error("fetchPumpHistory failed: %{public}@", String(describing: error))
++                                    if recovery { completion?(nil); return }
                                  }
-+                            } else {
 +                                completion?(self.lastSync)
                              }
++                        } else {
++                            completion?(self.lastSync)
+                         }
+                     }
+-                } catch let error {
+-                    self.log.error("Failed to fetch pump status: %{public}@", String(describing: error))
+-                    self.pumpDelegate.notify({ (delegate) in
+-                        await delegate?.pumpManager(self, didError: PumpManagerError.communication(error as? LocalizedError))
+-                    })
+-                    self.troubleshootPumpComms(using: device)
+-                    completion?(self.lastSync)
+                 }
++            } catch let error {
++                self.log.error("Failed to fetch pump status: %{public}@", String(describing: error))
++                self.pumpDelegate.notify({ (delegate) in
++                    await delegate?.pumpManager(self, didError: PumpManagerError.communication(error as? LocalizedError))
++                })
++                if !recovery { self.troubleshootPumpComms(using: device) }
++                completion?(self.lastSync)
+             }
+diff --git a/MinimedKit/PumpManager/RemotePumpRefresh.swift b/MinimedKit/PumpManager/RemotePumpRefresh.swift
+new file mode 100644
+index 0000000..b452e06
+--- /dev/null
++++ b/MinimedKit/PumpManager/RemotePumpRefresh.swift
+@@ -0,0 +1,70 @@
++import Foundation
++import LoopKit
++
++// 仅合并同一条已认证连接上的泵状态读取。连接切换后不能把旧结果交给新请求。
++final class RemotePumpRefresh {
++    typealias Completion = (Date?) -> Void
++
++    private final class Read {
++        let device: AnyObject
++        var callbacks: [Completion] = []
++        init(_ device: AnyObject) { self.device = device }
++    }
++
++    private struct State {
++        var active: Read?
++        var lastStart: Date?
++        var sentryReceived: Date?
++        var recheck: (() -> Void)?
++    }
++
++    private let state = Locked(State())
++
++    func receivedSentry(at now: Date) {
++        state.mutate { $0.sentryReceived = now }
++    }
++
++    func perform(on device: AnyObject, at now: Date, reconnect: Bool, completion: Completion?,
++                 recheck: (() -> Void)? = nil,
++                 read: (@escaping Completion) -> Void) {
++        let next = Read(device)
++        var joined = false
++        let current = state.mutate { state in
++            if let active = state.active {
++                if active.device === device {
++                    if let completion { active.callbacks.append(completion) }
++                    joined = true
++                } else if reconnect {
++                    // 仅记录重新检查的机会，不能把已断开一侧的请求移交给新设备。
++                    state.recheck = recheck
++                }
++                return
++            }
++            // 保留 MySentry 的三包接收窗口。网络反复切换也不能持续唤醒泵。
++            if let sentry = state.sentryReceived, (0.0..<11.0).contains(now.timeIntervalSince(sentry)) { return }
++            if reconnect, let last = state.lastStart, (0.0..<60.0).contains(now.timeIntervalSince(last)) { return }
++            state.lastStart = now
++            if let completion { next.callbacks.append(completion) }
++            state.active = next
++        }
++        if joined { return }
++        guard current.active === next else {
++            completion?(nil)
++            return
++        }
++        read { [self] date in
++            var callbacks = [Completion]()
++            var nextCheck: (() -> Void)?
++            state.mutate { state in
++                guard state.active === next else { return }
++                callbacks = next.callbacks
++                state.active = nil
++                nextCheck = state.recheck
++                state.recheck = nil
++                if nextCheck != nil { state.lastStart = nil }
++            }
++            for callback in callbacks { callback(date) }
++            nextCheck?()
++        }
++    }
++}
 diff --git a/MinimedKitUI/MinimedPumpManager+UI.swift b/MinimedKitUI/MinimedPumpManager+UI.swift
 index 84df190..605c57e 100644
 --- a/MinimedKitUI/MinimedPumpManager+UI.swift
@@ -94,14 +442,21 @@ index 84df190..605c57e 100644
 +                nextViewController.allowsLoopServer = true
                  navVC.pushViewController(nextViewController, animated: true)
 diff --git a/MinimedKitUI/Views/MinimedPumpSettingsView.swift b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
-index 69c2cc7..2757831 100644
+index 69c2cc7..a6b8f48 100644
 --- a/MinimedKitUI/Views/MinimedPumpSettingsView.swift
 +++ b/MinimedKitUI/Views/MinimedPumpSettingsView.swift
 @@ -14,2 +14,3 @@ import RileyLinkKit
  import RileyLinkBLEKit
 +import RileyLinkKitUI
 
-@@ -70,21 +71,7 @@ struct MinimedPumpSettingsView: View {
+@@ -64,27 +65,12 @@ struct MinimedPumpSettingsView: View {
+
+-            Section(header: HStack {
+-                Text(LocalizedString("Devices", comment: "Header for devices section of RileyLinkSetupView"))
+-                Spacer()
+-                ProgressView()
+-            }) {
++            Section(header: deviceHeader) {
                  ForEach(rileyLinkListDataSource.devices, id: \.peripheralIdentifier) { device in
 -                    Toggle(isOn: rileyLinkListDataSource.autoconnectBinding(for: device)) {
 -                        HStack {
@@ -127,8 +482,27 @@ index 69c2cc7..2757831 100644
 +                if let provider = rileyLinkListDataSource.rileyLinkPumpManager.rileyLinkDeviceProvider as? LoopServerProvider {
 +                    NavigationLink(destination: LoopServerSetupView(provider: provider)) {
 +                        Text("使用 Loop Server 远程连接")
++                    }
++                    if provider.usingServer {
++                        RemotePumpStatusRow(viewModel: viewModel, provider: provider)
                      }
-@@ -354,2 +341,34 @@ struct MinimedPumpSettingsView: View {
+@@ -234,2 +220,15 @@ struct MinimedPumpSettingsView: View {
+
++    private var deviceHeader: some View {
++        HStack {
++            Text(LocalizedString("Devices", comment: "Header for devices section of RileyLinkSetupView"))
++            Spacer()
++            if let provider = rileyLinkListDataSource.rileyLinkPumpManager.rileyLinkDeviceProvider as? LoopServerProvider,
++               provider.usingServer {
++                Text(provider.connected ? "桥接在线" : "桥接未连接")
++            } else {
++                ProgressView()
++            }
++        }
++    }
++
+     var deliverySectionTitle: String {
+@@ -354,2 +353,34 @@ struct MinimedPumpSettingsView: View {
 
 +    // 单独推断设备行的类型，避免将两种操作和嵌套标签一起放进主列表的视图构造器。
 +    @ViewBuilder
@@ -163,3 +537,44 @@ index 69c2cc7..2757831 100644
 +    }
 +
      private func formatRSSI(rssi: Int?) -> String {
+@@ -399 +430,40 @@ struct MinimedPumpSettingsView: View {
+ }
++
++private struct RemotePumpStatusRow: View {
++    @ObservedObject var viewModel: MinimedPumpSettingsViewModel
++    @ObservedObject var provider: LoopServerProvider
++    @State private var refreshing = false
++    @State private var failedAt: Date?
++
++    var body: some View {
++        let sync = viewModel.pumpManager.lastSync ?? .distantPast
++        VStack(alignment: .leading, spacing: 6) {
++            HStack {
++                Text("上次泵同步")
++                Spacer()
++                if sync > .distantPast {
++                    Text(DateFormatter.localizedString(from: sync, dateStyle: .short, timeStyle: .medium))
++                } else {
++                    Text("暂无记录")
++                }
++            }
++            .font(.footnote)
++            .foregroundColor(.secondary)
++            Button(refreshing ? "正在读取泵数据…" : "刷新泵数据") {
++                refreshing = true
++                failedAt = nil
++                viewModel.pumpManager.refreshRemotePumpData { date in
++                    DispatchQueue.main.async {
++                        refreshing = false
++                        if (date ?? .distantPast) <= sync { failedAt = sync }
++                    }
++                }
++            }
++            .disabled(refreshing || !provider.connected)
++            if failedAt == sync {
++                Text("未取得新的同步记录，请检查手表提示、泵状态和时钟。")
++                    .font(.footnote).foregroundColor(.secondary)
++            }
++        }
++    }
++}

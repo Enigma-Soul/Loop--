@@ -71,7 +71,7 @@ jobs:
             -emit-module-path "$RUNNER_TEMP/LoopKit.swiftmodule" -o "$RUNNER_TEMP/libLoopKit.a"
           xcrun swiftc -swift-version 5 -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lLoopKit \
             RileyLinkKit/Common/{Data,TimeInterval,OSLog,LocalizedString}.swift \
-            RileyLinkKit/RileyLinkBLEKit/*.swift Loop/Scripts/Tests/LoopLink/*.swift \
+            RileyLinkKit/RileyLinkBLEKit/*.swift MinimedKit/MinimedKit/PumpManager/RemotePumpRefresh.swift Loop/Scripts/Tests/LoopLink/*.swift \
             -o "$RUNNER_TEMP/loop-link-tests"
           "$RUNNER_TEMP/loop-link-tests"
       - name: Identify Xcode toolchain

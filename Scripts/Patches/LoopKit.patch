@@ -589,3 +589,16 @@ index c07c792..716159b 100644
          
      private let actionButton: ActionButton?
  
+diff --git a/LoopKit/DeviceManager/PumpManager.swift b/LoopKit/DeviceManager/PumpManager.swift
+--- a/LoopKit/DeviceManager/PumpManager.swift
++++ b/LoopKit/DeviceManager/PumpManager.swift
+@@ -9,3 +9,9 @@ import Foundation
+ import HealthKit
+
++// 主应用只负责系统后台调度，连接和凭据由已配对的设备插件管理。
++public protocol LoopServerBackgroundRefreshing: AnyObject {
++    var usesLoopServer: Bool { get }
++    func verifyLoopServer(_ completion: @escaping (Bool) -> Void)
++}
++
+ public enum PumpManagerResult<T> {
