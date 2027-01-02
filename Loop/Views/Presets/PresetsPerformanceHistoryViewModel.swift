@@ -6,11 +6,12 @@
 //  Copyright © 2026 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopCore
 
 @MainActor
-@Observable
+@Perceptible
 class PresetsPerformanceHistoryViewModel {
     private let temporaryPresetsManager: TemporaryPresetsManager
     private let glucoseStore: GlucoseStoreProtocol

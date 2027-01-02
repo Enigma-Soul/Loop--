@@ -181,7 +181,7 @@ struct AlertManagementView: View {
                 ConfirmationSheet(resumeDate: resumeDate)
             }
         }
-        .onChange(of: durationWasSelection) {
+        .onChange(of: durationWasSelection) { _ in
             if durationWasSelection, let durationSelection, let durationSelectionString = formatter.string(from: durationSelection) {
                 sheet = .confirmation(resumeDate: Date().addingTimeInterval(durationSelection))
                 formattedSelectedDuration.wrappedValue = durationSelectionString

@@ -1,0 +1,604 @@
+diff --git a/LoopKit/ExerciseKit/ExerciseStore.swift b/LoopKit/ExerciseKit/ExerciseStore.swift
+index 6c94572..33c9cb9 100644
+--- a/LoopKit/ExerciseKit/ExerciseStore.swift
++++ b/LoopKit/ExerciseKit/ExerciseStore.swift
+@@ -66,7 +66,7 @@ public final class ExerciseStore {
+ 
+     public static let readTypes: Set<HKObjectType> = Set([HKObjectType.workoutType()])
+         .union(StoredWorkout.distanceTypes)
+-        .union(StoredHealthSample.Kind.allCases.map(\.quantityType))
++        .union(StoredHealthSample.Kind.allCases.compactMap(\.quantityType))
+ 
+     public let healthStore: HKHealthStoreProtocol
+ 
+@@ -89,7 +89,7 @@ public final class ExerciseStore {
+     public func observe(workoutsChanged: @escaping @Sendable () -> Void, samplesChanged: @escaping @Sendable () -> Void) {
+         stopObserving()
+         observerQueries = [observerQuery(for: .workoutType(), onChange: workoutsChanged)]
+-            + StoredHealthSample.Kind.allCases.map { observerQuery(for: $0.quantityType, onChange: samplesChanged) }
++            + StoredHealthSample.Kind.allCases.compactMap(\.quantityType).map { observerQuery(for: $0, onChange: samplesChanged) }
+         observerQueries.forEach(healthStore.execute)
+     }
+ 
+@@ -124,8 +124,9 @@ public final class ExerciseStore {
+     }
+ 
+     public func executeSampleQuery(kind: StoredHealthSample.Kind, fromQueryAnchor queryAnchor: QueryAnchor, limit: Int) async throws -> (anchor: QueryAnchor, added: [StoredHealthSample], deleted: [UUID]) {
+-        try await withCheckedThrowingContinuation { continuation in
+-            let query = HKAnchoredObjectQuery(type: kind.quantityType, predicate: queryPredicate(), anchor: queryAnchor.anchor, limit: limit) { _, added, deleted, anchor, error in
++        guard let type = kind.quantityType else { return (queryAnchor, [], []) }
++        return try await withCheckedThrowingContinuation { continuation in
++            let query = HKAnchoredObjectQuery(type: type, predicate: queryPredicate(), anchor: queryAnchor.anchor, limit: limit) { _, added, deleted, anchor, error in
+                 if let error {
+                     continuation.resume(throwing: error)
+                     return
+diff --git a/LoopKit/ExerciseKit/StoredHealthSample.swift b/LoopKit/ExerciseKit/StoredHealthSample.swift
+index 86baa43..48e60c2 100644
+--- a/LoopKit/ExerciseKit/StoredHealthSample.swift
++++ b/LoopKit/ExerciseKit/StoredHealthSample.swift
+@@ -21,7 +21,7 @@ public struct StoredHealthSample: Equatable, Sendable {
+         case physicalEffort
+         case bodyMass
+ 
+-        public var quantityType: HKQuantityType {
++        public var quantityType: HKQuantityType? {
+             switch self {
+             case .heartRate: HKQuantityType(.heartRate)
+             case .restingHeartRate: HKQuantityType(.restingHeartRate)
+@@ -31,7 +31,12 @@ public struct StoredHealthSample: Equatable, Sendable {
+             case .vo2Max: HKQuantityType(.vo2Max)
+             case .activeEnergyBurned: HKQuantityType(.activeEnergyBurned)
+             case .stepCount: HKQuantityType(.stepCount)
+-            case .physicalEffort: HKQuantityType(.physicalEffort)
++            case .physicalEffort:
++                if #available(iOS 17, watchOS 10, *) {
++                    HKQuantityType(.physicalEffort)
++                } else {
++                    nil
++                }
+             case .bodyMass: HKQuantityType(.bodyMass)
+             }
+         }
+diff --git a/LoopKit/Presets/PresetsTraining.swift b/LoopKit/Presets/PresetsTraining.swift
+index c27b17e..3d6ed41 100644
+--- a/LoopKit/Presets/PresetsTraining.swift
++++ b/LoopKit/Presets/PresetsTraining.swift
+@@ -9,13 +9,12 @@
+ import Foundation
+ import SwiftUI
+ 
+-@Observable
+-public class PresetsTrainingCompletion {
++public class PresetsTrainingCompletion: ObservableObject {
+     
+     public let allowDebugFeatures: Bool
+ 
+     /// When false, the exercise chapter is optional: training is complete without it.
+-    public var exerciseRequired: Bool
++    @Published public var exerciseRequired: Bool
+ 
+     public init(allowDebugFeatures: Bool, exerciseRequired: Bool = true) {
+         self.allowDebugFeatures = allowDebugFeatures
+@@ -35,9 +34,8 @@ public class PresetsTrainingCompletion {
+             return [PresetsTraining.Chapter: Bool](rawValue: rawValue) ?? .default
+         }
+         set {
+-            withMutation(keyPath: \.completedChapters) {
+-                UserDefaults.standard.setValue(newValue.rawValue, forKey: "completedPresetTrainingChapters")
+-            }
++            objectWillChange.send()
++            UserDefaults.standard.setValue(newValue.rawValue, forKey: "completedPresetTrainingChapters")
+         }
+     }
+     
+@@ -65,8 +63,7 @@ public class PresetsTrainingCompletion {
+     }
+ }
+ 
+-@Observable
+-public class PresetsTraining {
++public class PresetsTraining: ObservableObject {
+     public enum Chapter: CaseIterable, Hashable, Sendable, Codable {
+         case customizingPresets
+         case illness
+@@ -322,13 +319,13 @@ public class PresetsTraining {
+         }
+     }
+ 
+-    public var navigationPath: [Step]
++    @Published public var navigationPath: [Step]
+     
+     public var currentStep: Step {
+         navigationPath.last ?? startingAt.firstStep
+     }
+     
+-    public private(set) var startingAt: Chapter = .customizingPresets
++    @Published public private(set) var startingAt: Chapter = .customizingPresets
+     
+     public enum TrainingCompletionConfiguration {
+         case trainingCompletion(PresetsTrainingCompletion)
+diff --git a/LoopKit/TemporaryScheduleOverrideHistory.swift b/LoopKit/TemporaryScheduleOverrideHistory.swift
+index 96fcf5f..7057c5f 100644
+--- a/LoopKit/TemporaryScheduleOverrideHistory.swift
++++ b/LoopKit/TemporaryScheduleOverrideHistory.swift
+@@ -7,7 +7,9 @@
+ //
+ 
+ import Foundation
++#if !LOOP_IOS16 || !os(iOS)
+ import SwiftData
++#endif
+ import os.log
+ 
+ public enum End: Equatable, Hashable, Codable, Sendable {
+@@ -70,7 +72,9 @@ public protocol TemporaryScheduleOverrideHistoryDelegate: AnyObject {
+ }
+ 
+ 
++#if !LOOP_IOS16 || !os(iOS)
+ @Model
++#endif
+ public final class TemporaryScheduleOverrideHistory {
+     
+     public static var relevantTimeWindow: TimeInterval = 1
+@@ -106,10 +110,49 @@ public final class TemporaryScheduleOverrideHistory {
+     
+     private var modificationCounter: Int64 = 0
+ 
++    #if LOOP_IOS16 && os(iOS)
++    public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
++    #else
+     @Transient public weak var delegate: TemporaryScheduleOverrideHistoryDelegate?
++    #endif
+ 
+     public init() {}
+ 
++    #if LOOP_IOS16 && os(iOS)
++    private struct Snapshot: Codable {
++        let events: [OverrideEvent]
++        let tainted: [OverrideEvent]
++        let counter: Int64
++    }
++
++    private var storageURL: URL?
++
++    fileprivate convenience init(storageURL: URL) throws {
++        self.init()
++        if FileManager.default.fileExists(atPath: storageURL.path) {
++            let snapshot = try PropertyListDecoder().decode(Snapshot.self, from: Data(contentsOf: storageURL))
++            recentEvents = snapshot.events
++            taintedEventLog = snapshot.tainted
++            modificationCounter = snapshot.counter
++        }
++        self.storageURL = storageURL
++    }
++
++    private func saveHistory() {
++        guard let storageURL else { return }
++        let snapshot = Snapshot(events: recentEvents, tainted: taintedEventLog, counter: modificationCounter)
++        do {
++            try PropertyListEncoder().encode(snapshot).write(to: storageURL, options: .atomic)
++        } catch {
++            os_log("临时覆盖历史保存失败：%{public}@", type: .error, String(describing: error))
++        }
++    }
++    #else
++    private func saveHistory() {
++        try? modelContext?.save()
++    }
++    #endif
++
+     // SwiftData models don't run property observers, so this can't be a didSet on recentEvents.
+     private func eventsDidChange() {
+         modificationCounter += 1
+@@ -132,7 +175,7 @@ public final class TemporaryScheduleOverrideHistory {
+             cancelActiveOverride(at: enableDate)
+         }
+         delegate?.temporaryScheduleOverrideHistoryDidUpdate(self)
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     public func activeOverride(at date: Date) -> TemporaryScheduleOverride? {
+@@ -154,7 +197,7 @@ public final class TemporaryScheduleOverrideHistory {
+             }
+         }
+         eventsDidChange()
+-        try? modelContext?.save()
++        saveHistory()
+     }
+     
+     // Deletes overrides that start after the passed in override.
+@@ -181,7 +224,7 @@ public final class TemporaryScheduleOverrideHistory {
+         let enabledEvent = OverrideEvent(override: override, modificationCounter: modificationCounter)
+         recentEvents.append(enabledEvent)
+         eventsDidChange()
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     private func cancelActiveOverride(at date: Date) {
+@@ -203,7 +246,7 @@ public final class TemporaryScheduleOverrideHistory {
+             }
+         }
+         
+-        try? modelContext?.save()
++        saveHistory()
+     }
+ 
+     public func resolvingRecentBasalSchedule(_ base: BasalRateSchedule, relativeTo referenceDate: Date = Date()) -> BasalRateSchedule {
+@@ -317,7 +360,7 @@ public final class TemporaryScheduleOverrideHistory {
+     func wipeHistory() {
+         recentEvents.removeAll()
+         modificationCounter = 0
+-        try? modelContext?.save()
++        saveHistory()
+     }
+     
+     public func queryByAnchor(_ anchor: QueryAnchor?) -> (resultOverrides: [TemporaryScheduleOverride], deletedOverrides: [TemporaryScheduleOverride], newAnchor: QueryAnchor)  {
+@@ -400,6 +443,22 @@ private extension Date {
+ @MainActor
+ public class TemporaryScheduleOverrideHistoryContainer {
+     public static let shared = TemporaryScheduleOverrideHistoryContainer()
++    #if LOOP_IOS16 && os(iOS)
++    private let history: TemporaryScheduleOverrideHistory
++
++    private init() {
++        do {
++            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++            history = try TemporaryScheduleOverrideHistory(storageURL: directory.appendingPathComponent("OverrideHistory-v1.plist"))
++        } catch {
++            // 保留无法读取的原文件，避免用空历史覆盖它。
++            os_log("临时覆盖历史读取失败：%{public}@", type: .error, String(describing: error))
++            history = TemporaryScheduleOverrideHistory()
++        }
++    }
++
++    public func fetch() -> TemporaryScheduleOverrideHistory { history }
++    #else
+     public let context: ModelContext
+ 
+     private static let log = OSLog(subsystem: "com.loopkit.LoopKit", category: "TemporaryScheduleOverrideHistoryContainer")
+@@ -473,4 +532,5 @@ public class TemporaryScheduleOverrideHistoryContainer {
+                    o.syncIdentifier.uuidString)
+         }
+     }
++    #endif
+ }
+diff --git a/LoopKitUI/CarbKit/CarbQuantityRow.swift b/LoopKitUI/CarbKit/CarbQuantityRow.swift
+index d25625f..8fc5054 100644
+--- a/LoopKitUI/CarbKit/CarbQuantityRow.swift
++++ b/LoopKitUI/CarbKit/CarbQuantityRow.swift
+@@ -56,10 +56,10 @@ public struct CarbQuantityRow: View {
+             carbUnitsLabel
+         }
+         .accessibilityElement(children: .combine)
+-        .onChange(of: carbInput) { _, newValue in
++        .onChange(of: carbInput) { newValue in
+             updateQuantity(with: newValue)
+         }
+-        .onChange(of: quantity) { _, newQuantity in
++        .onChange(of: quantity) { newQuantity in
+             updateCarbInput(with: newQuantity)
+         }
+         .onAppear {
+diff --git a/LoopKitUI/ViewModels/TherapySettingsViewModel.swift b/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
+index 1480bd4..407622c 100644
+--- a/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
++++ b/LoopKitUI/ViewModels/TherapySettingsViewModel.swift
+@@ -24,18 +24,17 @@ public extension TherapySettingsViewModelDelegate {
+     func validateTherapySettingsEdit(from therapySettings: TherapySettings) throws {}
+ }
+ 
+-@Observable
+-public class TherapySettingsViewModel {
++public class TherapySettingsViewModel: ObservableObject {
+     
+-    public var therapySettings: TherapySettings
++    @Published public var therapySettings: TherapySettings
+ 
+     /// Why the last change was not saved, until the settings screen shows it.
+-    public var saveError: Error?
++    @Published public var saveError: Error?
+     
+-    @ObservationIgnored private let initialTherapySettings: TherapySettings
+-    @ObservationIgnored public var prescription: Prescription?
++    private let initialTherapySettings: TherapySettings
++    public var prescription: Prescription?
+ 
+-    @ObservationIgnored private weak var delegate: TherapySettingsViewModelDelegate?
++    private weak var delegate: TherapySettingsViewModelDelegate?
+     
+     public init(therapySettings: TherapySettings,
+                 pumpSupportedIncrements: (() -> PumpSupportedIncrements?)? = nil,
+diff --git a/LoopKitUI/Views/LoopCircleView.swift b/LoopKitUI/Views/LoopCircleView.swift
+index 353162e..c70e462 100644
+--- a/LoopKitUI/Views/LoopCircleView.swift
++++ b/LoopKitUI/Views/LoopCircleView.swift
+@@ -34,7 +34,7 @@ public struct LoopCircleView: View {
+     public var body: some View {
+         Circle()
+             .trim(from: closedLoop ? 0 : 0.25, to: 1)
+-            .stroke(loopColor, lineWidth: 8)
++            .stroke(style: StrokeStyle(lineWidth: 8)).fill(loopColor)
+             .rotationEffect(Angle(degrees: closedLoop ? -90 : -135))
+             .scaleEffect(isPulsing ? 0.75 : 1)
+             .frame(width: 36, height: 36)
+@@ -44,7 +44,7 @@ public struct LoopCircleView: View {
+             .onAppear {
+                 isPulsing = shouldPulse
+             }
+-            .onChange(of: shouldPulse) { _, newValue in
++            .onChange(of: shouldPulse) { newValue in
+                 isPulsing = newValue
+             }
+     }
+diff --git a/LoopKitUI/Views/Presets/Components/CardSection.swift b/LoopKitUI/Views/Presets/Components/CardSection.swift
+index 9458ee9..7355847 100644
+--- a/LoopKitUI/Views/Presets/Components/CardSection.swift
++++ b/LoopKitUI/Views/Presets/Components/CardSection.swift
+@@ -58,7 +58,7 @@ public struct CardSection<Content: View, Header: View, Footer: View>: View {
+             .padding(.vertical, 12)
+             .background(RoundedRectangle(cornerRadius: 10)
+                 .fill(Color(UIColor.tertiarySystemBackground))
+-                .stroke(borderColor, lineWidth: borderColor == .clear ? 0 : 1)
++                .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderColor, lineWidth: borderColor == .clear ? 0 : 1))
+                 .frame(maxWidth: .infinity))
+             if let footer = footer {
+                 footer
+diff --git a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift b/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
+index f17416a..e045298 100644
+--- a/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
++++ b/LoopKitUI/Views/Presets/Components/DurationPickerView.swift
+@@ -107,10 +107,10 @@ public struct DurationPickerView: View {
+         }
+         .frame(height: 216)
+         .padding(.horizontal)
+-        .onChange(of: hours.wrappedValue) { _, _ in
++        .onChange(of: hours.wrappedValue) { _ in
+             enforceConstraints()
+         }
+-        .onChange(of: minutes.wrappedValue) { _, _ in
++        .onChange(of: minutes.wrappedValue) { _ in
+             enforceConstraints()
+         }
+     }
+diff --git a/LoopKitUI/Views/Presets/Components/InsetContent.swift b/LoopKitUI/Views/Presets/Components/InsetContent.swift
+index b1dde12..b84bd11 100644
+--- a/LoopKitUI/Views/Presets/Components/InsetContent.swift
++++ b/LoopKitUI/Views/Presets/Components/InsetContent.swift
+@@ -30,7 +30,7 @@ public struct InsetContent<Content: View>: View {
+         .padding(padding)
+         .background(
+             RoundedRectangle(cornerRadius: 10)
+-                .strokeBorder(Color.gray.quinary, lineWidth: 1)
++                .strokeBorder(Color.gray.opacity(0.2), lineWidth: 1)
+         )
+     }
+ }
+diff --git a/LoopKitUI/Views/Presets/Components/PresetCard.swift b/LoopKitUI/Views/Presets/Components/PresetCard.swift
+index c56fecd..214e11f 100644
+--- a/LoopKitUI/Views/Presets/Components/PresetCard.swift
++++ b/LoopKitUI/Views/Presets/Components/PresetCard.swift
+@@ -144,7 +144,7 @@ public struct PresetCard: View {
+         .padding(10)
+         .background(RoundedRectangle(cornerRadius: 8)
+             .fill(Color(UIColor.tertiarySystemBackground))
+-            .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
++            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
+             .frame(maxWidth: .infinity))
+         .opacity(isEnabled ? 1 : 0.6)
+     }
+diff --git a/LoopKitUI/Views/Presets/Components/PresetStatsView.swift b/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
+index 5dd68c1..99b3c19 100644
+--- a/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
++++ b/LoopKitUI/Views/Presets/Components/PresetStatsView.swift
+@@ -73,7 +73,7 @@ public struct PresetStatsView: View {
+                 Group { Text(percent).bold() + Text(" of scheduled") }
+                     .font(.subheadline)
+                     .accessibilitySortPriority(1)
+-                    .foregroundStyle(color)
++                    .foregroundColor(color)
+             }
+         }
+         .accessibilityElement(children: .contain)
+@@ -102,12 +102,12 @@ public struct PresetStatsView: View {
+         let upperColor = guardrail?.color(for: target.upperBound, guidanceColors: colorPalette.guidanceColors) ?? .primary
+ 
+         let units = Text(" \(displayGlucosePreference.unit.localizedUnitString(in: .medium) ?? displayGlucosePreference.unit.unitString)")
+-            .foregroundStyle(upperColor)
++            .foregroundColor(upperColor)
+         let lower = Text(displayGlucosePreference.format(target.lowerBound, includeUnit: false))
+-            .foregroundStyle(lowerColor)
++            .foregroundColor(lowerColor)
+             .bold()
+         let upper = Text(displayGlucosePreference.format(target.upperBound, includeUnit: false))
+-            .foregroundStyle(upperColor)
++            .foregroundColor(upperColor)
+             .bold()
+         let warningSymbol = Text("\(Image(systemName: "exclamationmark.triangle.fill"))")
+ 
+@@ -137,11 +137,11 @@ public struct PresetStatsView: View {
+             case (.withinRecommendedRange, .withinRecommendedRange):
+                 lower + Text(" - ") + upper + units
+             case (.withinRecommendedRange, .outsideRecommendedRange):
+-                lower + Text(" - ") + warningSymbol.foregroundStyle(upperColor) + upper + units
++                lower + Text(" - ") + warningSymbol.foregroundColor(upperColor) + upper + units
+             case (.outsideRecommendedRange, .outsideRecommendedRange):
+-                warningSymbol.foregroundStyle(lowerColor) + lower + Text("-").foregroundStyle(lowerColor) + warningSymbol.foregroundStyle(upperColor) + upper + units
++                warningSymbol.foregroundColor(lowerColor) + lower + Text("-").foregroundColor(lowerColor) + warningSymbol.foregroundColor(upperColor) + upper + units
+             case (.outsideRecommendedRange, .withinRecommendedRange):
+-                warningSymbol.foregroundStyle(lowerColor) + lower + Text("-") + upper + units
++                warningSymbol.foregroundColor(lowerColor) + lower + Text("-") + upper + units
+             }
+         }.accessibilityIdentifier(accessibilityId)
+     }
+diff --git a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
+index c969020..8efc0b9 100644
+--- a/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
++++ b/LoopKitUI/Views/Presets/CreatePresetNameAndScheduledEdit.swift
+@@ -112,7 +112,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                                 Image(systemName: "chevron.right")
+                             } else {
+                                 Text("Required")
+-                                    .foregroundStyle(.placeholder)
++                                    .foregroundColor(Color(UIColor.placeholderText))
+                             }
+                         }
+                         .foregroundColor(.secondary)
+@@ -225,7 +225,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                                             preset.repeatOptions = newValue.union(requiredRepeatOption ?? .none)
+                                         }))
+                                     .cornerRadius(12)
+-                                    .presentationCompactAdaptation(.popover)
++                                    .presetPopover()
+                                 }
+                             }
+                         }
+@@ -246,7 +246,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+             .disabled(!allowSave)
+             .buttonStyle(ActionButtonStyle(.primary))
+         }
+-        .onChange(of: selectedRepeatOption, { oldValue, newValue in
++        .onChange(of: selectedRepeatOption, perform: { [oldValue = selectedRepeatOption] newValue in
+             if newValue == .weekly {
+                 assignRepeatDays()
+             }
+@@ -254,7 +254,7 @@ struct CreatePresetNameAndScheduledEdit: View {
+                 preset.repeatOptions = .none
+             }
+         })
+-        .onChange(of: preset.startDate, { oldValue, newValue in
++        .onChange(of: preset.startDate, perform: { [oldValue = preset.startDate] newValue in
+             if newValue != nil {
+                 assignRepeatDays()
+             }
+diff --git a/LoopKitUI/Views/Presets/EditPresetView.swift b/LoopKitUI/Views/Presets/EditPresetView.swift
+index 4cf8181..ae78e09 100644
+--- a/LoopKitUI/Views/Presets/EditPresetView.swift
++++ b/LoopKitUI/Views/Presets/EditPresetView.swift
+@@ -97,7 +97,7 @@ public struct EditPresetView: View {
+                     VStack(alignment: .leading, spacing: 4) {
+                         Group {
+                             Text(Image(systemName: "info.circle"))
+-                                .foregroundStyle(Color.accentColor) +
++                                .foregroundColor(Color.accentColor) +
+                             Text(" Extra Training Needed")
+                         }
+                         .font(.callout.weight(.semibold))
+@@ -242,12 +242,12 @@ public struct EditPresetView: View {
+                     )
+                 }
+             }
+-            .onChange(of: preset.scheduleStartDate, { _, newValue in
++            .onChange(of: preset.scheduleStartDate, perform: { newValue in
+                 if newValue != nil && preset.repeatOptions != .none {
+                     assignRepeatDays()
+                 }
+             })
+-            .onChange(of: preset) { _, _ in
++            .onChange(of: preset) { _ in
+                 do {
+                     try onSave(preset)
+                 } catch {
+@@ -444,7 +444,7 @@ public struct EditPresetView: View {
+                                     preset.repeatOptions = newValue.union(requiredRepeatOption ?? .none)
+                                 }))
+                             .cornerRadius(12)
+-                            .presentationCompactAdaptation(.popover)
++                            .presetPopover()
+                         }
+                     }
+                     .id("selectedDays") // Assign an ID for scrolling
+@@ -534,3 +534,13 @@ public struct EditPresetView: View {
+         }
+     }
+ }
++
++extension View {
++    @ViewBuilder func presetPopover() -> some View {
++        if #available(iOS 16.4, *) {
++            presentationCompactAdaptation(.popover)
++        } else {
++            self
++        }
++    }
++}
+diff --git a/LoopKitUI/Views/SegmentedGaugeBarView.swift b/LoopKitUI/Views/SegmentedGaugeBarView.swift
+index 2402be0..acee176 100644
+--- a/LoopKitUI/Views/SegmentedGaugeBarView.swift
++++ b/LoopKitUI/Views/SegmentedGaugeBarView.swift
+@@ -102,10 +102,19 @@ public class SegmentedGaugeBarView: UIView {
+         updateColors()
+     }
+ 
++    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++        super.traitCollectionDidChange(previousTraitCollection)
++        if #unavailable(iOS 17), traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
++            updateColors()
++        }
++    }
++
+     private func setUp() {
+         setupPanGestureRecognizer()
+-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: SegmentedGaugeBarView, _: UITraitCollection) in
+-            view.updateColors()
++        if #available(iOS 17, *) {
++            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: SegmentedGaugeBarView, _: UITraitCollection) in
++                view.updateColors()
++            }
+         }
+     }
+ 
+diff --git a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift b/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift
+index f727223..1251d8c 100644
+--- a/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift	
++++ b/LoopKitUI/Views/Settings Editors/ScheduledProfileSwitchEditor.swift	
+@@ -87,7 +87,7 @@ struct ScheduledProfileSwitchEditor: View {
+                     .accessibilityIdentifier("button_SaveScheduledSwitch")
+             }
+         }
+-        .onChange(of: entry) {
++        .onChange(of: entry) { _ in
+             errorMessage = nil
+         }
+     }
+diff --git a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift
+index 1a0165e..21c9409 100644
+--- a/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
++++ b/LoopKitUI/Views/Settings Editors/TherapyProfileView.swift	
+@@ -153,7 +153,7 @@ struct TherapyProfileView: View {
+         .onDisappear {
+             editingDelegate.isScreenVisible = false
+         }
+-        .onChange(of: alert) {
++        .onChange(of: alert) { _ in
+             editingDelegate.isShowingAlert = alert != nil
+         }
+         .onReceive(editingDelegate.$errorToPresent) { message in
+diff --git a/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift b/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift
+index c07c792..716159b 100644
+--- a/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift	
++++ b/LoopKitUI/Views/Settings Editors/TherapySettingsView.swift	
+@@ -29,7 +29,7 @@ public struct TherapySettingsView: View {
+ 
+     private let mode: SettingsPresentationMode
+ 
+-    @State var viewModel: TherapySettingsViewModel
++    @ObservedObject var viewModel: TherapySettingsViewModel
+         
+     private let actionButton: ActionButton?
+ 
+diff --git a/LoopKit/DeviceManager/PumpManager.swift b/LoopKit/DeviceManager/PumpManager.swift
+--- a/LoopKit/DeviceManager/PumpManager.swift
++++ b/LoopKit/DeviceManager/PumpManager.swift
+@@ -9,3 +9,9 @@ import Foundation
+ import HealthKit
+
++// 主应用只负责系统后台调度，连接和凭据由已配对的设备插件管理。
++public protocol LoopServerBackgroundRefreshing: AnyObject {
++    var usesLoopServer: Bool { get }
++    func verifyLoopServer(_ completion: @escaping (Bool) -> Void)
++}
++
+ public enum PumpManagerResult<T> {

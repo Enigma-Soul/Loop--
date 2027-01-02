@@ -217,8 +217,12 @@ struct IntensityInfo: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             
-            IntensitySlider(value: $value.animation(.easeInOut))
-                .sensoryFeedback(lastValue > value ? .decrease : .increase, trigger: Int(value.rounded()))
+            if #available(iOS 17, *) {
+                IntensitySlider(value: $value.animation(.easeInOut))
+                    .sensoryFeedback(lastValue > value ? .decrease : .increase, trigger: Int(value.rounded()))
+            } else {
+                IntensitySlider(value: $value.animation(.easeInOut))
+            }
             
             HStack {
                 Text("Very Easy")
@@ -230,7 +234,7 @@ struct IntensityInfo: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
         }
-        .onChange(of: value) { oldValue, _ in
+        .onChange(of: value) { [oldValue = value] _ in
             lastValue = oldValue
         }
         

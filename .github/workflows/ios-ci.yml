@@ -1,0 +1,199 @@
+name: iOS IPA
+on:
+  push:
+    branches: [develop, main, 'feat/**', 'fix/**', 'test/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  WORKSPACE_REV: b5bcc6269ddf55b05da0c703ebaebc4a76e96b00
+
+jobs:
+  source:
+    name: iOS source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict stable merges
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          test "$GITHUB_HEAD_REF" = develop
+          test "${{ github.event.pull_request.head.repo.id }}" = "${{ github.event.repository.id }}"
+  build:
+    needs: source
+    name: iOS ${{ matrix.ios }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['17.6', '16.3']
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - name: Check out build workspace
+        uses: actions/checkout@v5
+        with:
+          repository: LoopKit/LoopWorkspace
+          ref: ${{ env.WORKSPACE_REV }}
+          path: workspace
+          persist-credentials: false
+      - name: Check out workspace dependencies
+        working-directory: workspace
+        run: |
+          git config submodule.Loop.update none
+          git submodule update --init --recursive --jobs 8
+      - name: Check out Loop source
+        uses: actions/checkout@v5
+        with:
+          path: workspace/Loop
+          persist-credentials: false
+      - name: Prepare common dependencies
+        working-directory: workspace
+        run: |
+          echo "iOS ${{ matrix.ios }} / Loop $GITHUB_SHA / Workspace $WORKSPACE_REV" >> "$GITHUB_STEP_SUMMARY"
+          for patch in "$PWD"/Loop/Scripts/Patches/*.patch; do
+            module="$(basename "$patch" .patch)"
+            git submodule status -- "$module" >/dev/null
+            git -C "$module" apply "$patch"
+          done
+      - name: Test Loop Server pairing and simulated device sessions
+        working-directory: workspace
+        run: |
+          xcrun swiftc -swift-version 5 -emit-module -emit-library -static -module-name LoopKit \
+            LoopKit/LoopKit/{UnfairLock,Locked}.swift \
+            -emit-module-path "$RUNNER_TEMP/LoopKit.swiftmodule" -o "$RUNNER_TEMP/libLoopKit.a"
+          xcrun swiftc -swift-version 5 -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lLoopKit \
+            RileyLinkKit/Common/{Data,TimeInterval,OSLog,LocalizedString}.swift \
+            RileyLinkKit/RileyLinkBLEKit/*.swift MinimedKit/MinimedKit/PumpManager/RemotePumpRefresh.swift Loop/Scripts/Tests/LoopLink/*.swift \
+            -o "$RUNNER_TEMP/loop-link-tests"
+          "$RUNNER_TEMP/loop-link-tests"
+      - name: Identify Xcode toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+      # 只复用包仓库和编译器内容寻址缓存，不恢复成品、签名或整个 DerivedData。
+      - name: Restore compiler and package caches
+        if: github.ref_type != 'tag'
+        id: cache
+        # 恢复仅用于加速。下载卡住时保留剩余时间给正常编译和产物校验。
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '3'
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/loop-cas
+            ${{ runner.temp }}/loop-build/SourcePackages/repositories
+          key: ios-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ matrix.ios }}-${{ env.WORKSPACE_REV }}-${{ github.sha }}
+          restore-keys: |
+            ios-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ matrix.ios }}-${{ env.WORKSPACE_REV }}-
+      - name: Build for iPhone
+        id: compile
+        working-directory: workspace
+        run: |
+          # 17.6 由 Loop.xcconfig 设置，避免覆盖 SwiftPM 包自己的部署目标。
+          set --
+          if [[ "${{ matrix.ios }}" == "16.3" ]]; then
+            set -- IPHONEOS_DEPLOYMENT_TARGET=16.3 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LOOP_IOS16'
+          fi
+          xcodebuild \
+            -showBuildTimingSummary \
+            -skipMacroValidation \
+            -workspace LoopWorkspace.xcworkspace \
+            -scheme LoopWorkspace \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/loop-build" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/loop-cas" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            "$@" \
+            MAIN_APP_BUNDLE_IDENTIFIER=com.enigmasoul.loopremote \
+            build
+      - name: Snapshot compiler cache
+        if: >-
+          !cancelled() && github.ref_type != 'tag' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-primary-key != '' &&
+          (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure')
+        id: snapshot
+        continue-on-error: true
+        run: |
+          # Xcode 退出后仍可能收缩索引。等写入结束，再克隆目录供 tar 读取。
+          cd "$RUNNER_TEMP"
+          if [[ -d loop-cas ]]; then
+            for attempt in {1..15}; do
+              if ! lsof +D loop-cas >/dev/null 2>&1; then break; fi
+              sleep 2
+            done
+            if lsof +D loop-cas >/dev/null 2>&1; then exit 1; fi
+            mv loop-cas loop-cas-live
+            cp -cR loop-cas-live loop-cas
+          fi
+      - name: Save compiler and package caches
+        if: "!cancelled() && steps.snapshot.outcome == 'success'"
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ runner.temp }}/loop-cas
+            ${{ runner.temp }}/loop-build/SourcePackages/repositories
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Verify iOS ${{ matrix.ios }} deployment targets
+        run: |
+          python3 workspace/Loop/Scripts/check-ios-deployment.py \
+            "$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app" ${{ matrix.ios }}
+      - name: Package unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/loop-build/Build/Products/Release-iphoneos/Loop.app"
+          test -f "$app/Info.plist"
+          test ! -e "$app/_CodeSignature"
+          test ! -e "$app/embedded.mobileprovision"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/Loop.app"
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/Loop-iOS-${{ matrix.ios }}-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Loop-iOS-${{ matrix.ios }}-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: loop-ios-${{ matrix.ios }}-unsigned
+          path: ${{ runner.temp }}/Loop-iOS-${{ matrix.ios }}-unsigned.ipa
+          if-no-files-found: error
+      - name: Package and verify TrollStore IPA
+        if: matrix.ios == '16.3'
+        run: bash workspace/Loop/Scripts/package-trollstore.sh 16.3
+      - uses: actions/upload-artifact@v6
+        if: matrix.ios == '16.3'
+        with:
+          name: loop-ios-16.3-trollstore
+          path: ${{ runner.temp }}/Loop-iOS-16.3-TrollStore.ipa
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: loop-ios-*
+          merge-multiple: true
+          path: packages
+      - name: Publish verified IPAs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(packages/Loop-iOS-{16.3-unsigned,16.3-TrollStore,17.6-unsigned}.ipa)
+          for file in "${files[@]}"; do unzip -tq "$file"; done
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}"

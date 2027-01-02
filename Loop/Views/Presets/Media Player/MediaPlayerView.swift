@@ -110,12 +110,12 @@ struct MediaPlayerView: View {
                     .gesture(media.transcript != nil ? dragGesture : nil)
                 }
             }
-            .onChange(of: minHeight) { _, newValue in
+            .onChange(of: minHeight) { newValue in
                 if sheetHeight == 0 {
                     sheetHeight = newValue
                 }
             }
-            .onChange(of: sheetHeight) { _, newValue in
+            .onChange(of: sheetHeight) { newValue in
                 withAnimation(reduceMotion ? nil : .default) {
                     miniPlayer = newValue >= (UIScreen.main.bounds.height - geometry.safeAreaInsets.top)
                 }

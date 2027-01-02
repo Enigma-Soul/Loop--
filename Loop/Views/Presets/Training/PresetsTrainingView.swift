@@ -19,7 +19,7 @@ public struct PresetsTrainingView: View {
     
     @EnvironmentObject private var displayGlucosePreference: DisplayGlucosePreference
     
-    @State private var training: PresetsTraining
+    @StateObject private var training: PresetsTraining
     
     @State private var confirmDismiss: Bool = false
     @State private var showSkipToChapterSelector: Bool = false
@@ -35,11 +35,11 @@ public struct PresetsTrainingView: View {
         trainingContent: [MediaContent],
         onComplete: (() -> Void)? = nil
     ) {
-        self.training = PresetsTraining(
+        self._training = StateObject(wrappedValue: PresetsTraining(
             navigationPath: navigationPath,
             startingAt: startingAt,
             trainingCompletionConfiguration: trainingCompletionConfiguration
-        )
+        ))
         
         self.trainingContent = trainingContent
         self.onComplete = onComplete
@@ -63,7 +63,7 @@ public struct PresetsTrainingView: View {
                     stepView(step)
                 }
         }
-        .environment(training)
+        .environmentObject(training)
         .interactiveDismissDisabled(!training.trainingCompletion.isComplete)
         .fullScreenCover(item: $selectedMedia) { media in
             MediaPlayerView(media: media)

@@ -33,7 +33,7 @@ struct TranscriptView: View {
         }
         .font(.title3.weight(.medium))
         .fontDesign(.serif)
-        .onChange(of: currentTranscriptExcerpt) { _, newValue in
+        .onChange(of: currentTranscriptExcerpt) { newValue in
             onExcerptChanged(newValue)
         }
     }

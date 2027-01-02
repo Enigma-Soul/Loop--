@@ -6,6 +6,7 @@
 //  Copyright © 2023 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import Foundation
 import LoopKit
 import os.log
@@ -18,26 +19,26 @@ protocol PresetActivationObserver: AnyObject {
 }
 
 @MainActor
-@Observable
+@Perceptible
 class TemporaryPresetsManager {
 
-    @ObservationIgnored private let log = OSLog(category: "TemporaryPresetsManager")
+    @PerceptionIgnored private let log = OSLog(category: "TemporaryPresetsManager")
 
     let managerIdentifier = "TemporaryPresetsManager"
 
-    @ObservationIgnored private var settingsProvider: SettingsProvider
+    @PerceptionIgnored private var settingsProvider: SettingsProvider
 
     var presetHistory: TemporaryScheduleOverrideHistory
 
-    @ObservationIgnored private var alertIssuer: AlertIssuer?
+    @PerceptionIgnored private var alertIssuer: AlertIssuer?
 
-    @ObservationIgnored private var presetActivationObservers: [PresetActivationObserver] = []
+    @PerceptionIgnored private var presetActivationObservers: [PresetActivationObserver] = []
 
-    @ObservationIgnored private var overrideIntentObserver: NSKeyValueObservation? = nil
+    @PerceptionIgnored private var overrideIntentObserver: NSKeyValueObservation? = nil
 
     private var now: Date { TestingDate.currentTestingDate() }
 
-    @ObservationIgnored private let userDefaults: UserDefaults
+    @PerceptionIgnored private let userDefaults: UserDefaults
 
     var showsActivityPresets: Bool {
         didSet {

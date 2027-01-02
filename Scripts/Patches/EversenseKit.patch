@@ -1,0 +1,11 @@
+--- a/EversenseKitUI/Views/Onboarding/EversenseScanView.swift
++++ b/EversenseKitUI/Views/Onboarding/EversenseScanView.swift
+@@ -37,7 +37,7 @@
+                 }
+             }
+         }
+-        .onChange(of: isPresented) { _, newValue in
++        .onChange(of: isPresented) { newValue in
+             if !newValue {
+                 viewModel.stopScan()
+             }

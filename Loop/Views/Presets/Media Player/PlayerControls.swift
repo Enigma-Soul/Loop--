@@ -154,7 +154,7 @@ struct PlayerControls: View {
                 } label: {
                     Text(Image(systemName: isPaused ? "play.circle.fill" : "pause.circle.fill"))
                         .font(.system(size: largePlayPauseIconSize))
-                        .transition(.symbolEffect)
+                        .transition(.opacity)
                 }
                 .matchedGeometryEffect(id: "playButton", in: animation)
                 
@@ -187,7 +187,7 @@ struct PlayerControls: View {
         } label: {
             Text(Image(systemName: isPaused ? "play.circle.fill" : "pause.circle.fill"))
                 .font(.system(size: miniPlayPauseIconSize))
-                .transition(.symbolEffect)
+                .transition(.opacity)
         }
         .tint(.white)
         .matchedGeometryEffect(id: "playButton", in: animation)
@@ -254,14 +254,14 @@ struct PlayerControls: View {
             try? AVAudioSession.sharedInstance().setActive(true)
             totalTime = player.duration
         }
-        .onChange(of: isPaused) { _, newValue in
+        .onChange(of: isPaused) { newValue in
             if isPaused {
                 player.pause()
             } else {
                 player.play()
             }
         }
-        .onChange(of: playbackSpeed) { _, newValue in
+        .onChange(of: playbackSpeed) { newValue in
             player.rate = Float(newValue)
         }
         .onReceive(Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()) { _ in
@@ -300,11 +300,11 @@ private struct TimelineView: View {
     var body: some View {
         Group {
             if mini {
-                Color.black.opacity(0.3)
+                GeometryReader { geometry in
+                    Color.black.opacity(0.3)
+                        .frame(width: geometry.size.width * progress)
+                }
                     .frame(height: 4)
-                    .containerRelativeFrame(.horizontal) { size, axis in
-                        size * progress
-                    }
                     .matchedGeometryEffect(id: "timeline", in: animation)
             } else {
                 VStack(spacing: 2) {

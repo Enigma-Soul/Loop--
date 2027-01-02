@@ -6,12 +6,13 @@
 //  Copyright © 2025 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopCore
 import os.log
 
 @MainActor
-@Observable
+@Perceptible
 class InsulinDeliveryLogViewModel {
     
     enum FilterOptions: Hashable, CaseIterable {

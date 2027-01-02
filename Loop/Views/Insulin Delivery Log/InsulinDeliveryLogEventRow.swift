@@ -392,7 +392,7 @@ struct InsulinDeliveryLogEventRow: View {
                         
                         Group {
                             Text(carbFormatter.string(from: carbAmount) ?? "Unknown")
-                                .foregroundStyle(colorPalette.carbTintColor) +
+                                .foregroundColor(colorPalette.carbTintColor) +
                             Text(" ") +
                             Text(emoji)
                         }

@@ -837,7 +837,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                             
                             InsetContent(spacing: 8) {
@@ -858,7 +858,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                             
                             InsetContent(spacing: 8) {
@@ -886,7 +886,7 @@ extension PresetsTraining.Step: PresetsTrainingContent {
                                     .font(.headline.weight(.semibold))
                                 + Text(" grams")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -1118,7 +1118,7 @@ extension PresetsTraining.Chapter: PresetsTrainingContent {
 }
 
 private struct ExerciseOptionalReader<Content: View>: View {
-    @Environment(PresetsTraining.self) private var training
+    @EnvironmentObject private var training: PresetsTraining
 
     private let content: (_ isOptional: Bool, _ isExerciseComplete: Bool) -> Content
 
@@ -1140,7 +1140,7 @@ private struct ExerciseOptionalReader<Content: View>: View {
 
 /// Points at a built-in activity preset, so it is left out while those are hidden.
 private struct ActivityPresetTip: View {
-    @Environment(PresetsTraining.self) private var training
+    @EnvironmentObject private var training: PresetsTraining
 
     private let text: Text
 

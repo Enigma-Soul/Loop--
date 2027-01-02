@@ -67,13 +67,22 @@ public class BolusProgressTableViewCell: UITableViewCell {
         return formatter
     }()
 
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #unavailable(iOS 17), traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateColors()
+        }
+    }
+
     override public func awakeFromNib() {
         super.awakeFromNib()
 
         (progressLabel.superview as? UIStackView)?.addArrangedSubview(infoButton)
 
-        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
-            cell.updateColors()
+        if #available(iOS 17, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (cell: Self, _: UITraitCollection) in
+                cell.updateColors()
+            }
         }
 
         paddedView.layer.masksToBounds = true

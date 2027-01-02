@@ -1,0 +1,11 @@
+--- a/CGMBLEKitUI/TransmitterSettingsViewController.swift
++++ b/CGMBLEKitUI/TransmitterSettingsViewController.swift
+@@ -603,7 +603,7 @@
+             }
+         }
+         .listStyle(.insetGrouped)
+-        .onChange(of: sensorLifeDays) { _, newValue in
++        .onChange(of: sensorLifeDays) { newValue in
+             onChange(newValue)
+         }
+     }

@@ -6,11 +6,12 @@
 //  Copyright © 2025 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopCore
 
 @MainActor
-@Observable
+@Perceptible
 class StatusTableViewModel {
     let alertPermissionsChecker: AlertPermissionsChecker
     let alertMuter: AlertMuter

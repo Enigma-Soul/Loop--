@@ -6,6 +6,7 @@
 //  Copyright © 2024 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import LoopKitUI
 import SwiftUI
@@ -59,7 +60,7 @@ struct PresetsView: View {
     @Environment(\.temporaryPresetsManager) private var temporaryPresetsManager
     @Environment(\.dismiss) private var dismiss
     
-    @State private var trainingCompletion: PresetsTrainingCompletion
+    @StateObject private var trainingCompletion: PresetsTrainingCompletion
     @State private var editMode: EditMode = .inactive
     @State private var showingMenu: Bool = false
     @State private var presentCreateView: Bool = false
@@ -85,7 +86,7 @@ struct PresetsView: View {
         trainingContent: [MediaContent],
         automationHistory: @escaping () -> [AutomationHistoryEntry]
     ) {
-        self.trainingCompletion = PresetsTrainingCompletion(allowDebugFeatures: FeatureFlags.allowDebugFeatures)
+        self._trainingCompletion = StateObject(wrappedValue: PresetsTrainingCompletion(allowDebugFeatures: FeatureFlags.allowDebugFeatures))
         self.roundBasalRate = roundBasalRate
         self.carbStore = carbStore
         self.doseStore = doseStore
@@ -118,6 +119,11 @@ struct PresetsView: View {
     let roundBasalRate: ((Double) -> Double)?
 
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 VStack(spacing: 20) {
@@ -207,7 +213,7 @@ struct PresetsView: View {
                         .foregroundStyle(.primary)
                         .background(RoundedRectangle(cornerRadius: 8)
                             .fill(Color(UIColor.tertiarySystemBackground))
-                            .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                             .frame(maxWidth: .infinity))
                         
                         if trainingCompletion.isComplete {
@@ -230,7 +236,7 @@ struct PresetsView: View {
                             .foregroundStyle(.primary)
                             .background(RoundedRectangle(cornerRadius: 8)
                                 .fill(Color(UIColor.tertiarySystemBackground))
-                                .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                                 .frame(maxWidth: .infinity))
                         }
                     }
@@ -328,7 +334,8 @@ struct PresetsView: View {
         .alert(isPresented: $presentTrainingNeededAlert) {
             trainingNeededAlert
         }
-        .onChange(of: temporaryPresetsManager.showsActivityPresets, initial: true) { _, showsActivityPresets in
+        .onAppear { trainingCompletion.exerciseRequired = temporaryPresetsManager.showsActivityPresets }
+        .onChange(of: temporaryPresetsManager.showsActivityPresets) { showsActivityPresets in
             trainingCompletion.exerciseRequired = showsActivityPresets
         }
     }
@@ -369,7 +376,7 @@ struct PresetsView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 8)
                 .fill(Color(UIColor.tertiarySystemBackground))
-                .stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(UIColor.secondarySystemBackground), lineWidth: 1))
                 .frame(maxWidth: .infinity))
             .accessibilityIdentifier("toggle_ShowActivityPresets")
 
@@ -445,7 +452,7 @@ struct PresetsView: View {
         .frame(width: 200)
         .background(Color(UIColor.secondarySystemBackground))
         .cornerRadius(12)
-        .presentationCompactAdaptation(.popover)
+        .compactPopoverIfAvailable()
     }
 
     private var dismissButton: some View {
@@ -478,5 +485,15 @@ extension PresetCard {
             activePresetId: activePresetId,
             effectiveCorrectionRange: effectiveCorrectionRange
         )
+    }
+}
+
+private extension View {
+    @ViewBuilder func compactPopoverIfAvailable() -> some View {
+        if #available(iOS 16.4, *) {
+            presentationCompactAdaptation(.popover)
+        } else {
+            self
+        }
     }
 }

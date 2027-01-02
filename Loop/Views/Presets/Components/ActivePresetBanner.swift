@@ -6,6 +6,7 @@
 //  Copyright © 2025 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import LoopKit
 import SwiftUI
 
@@ -103,6 +104,11 @@ struct ActivePresetBanner: View {
     }
     
     var body: some View {
+        WithPerceptionTracking { trackedContent }
+    }
+
+    @ViewBuilder
+    private var trackedContent: some View {
         HStack {
             title
                 .font(.body.weight(.semibold))

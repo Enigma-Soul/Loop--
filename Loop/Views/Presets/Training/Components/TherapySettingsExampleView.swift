@@ -131,7 +131,7 @@ struct TherapySettingsExampleView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.primary)
                         }
-                        .containerRelativeFrame(.horizontal, count: 2, spacing: 80, alignment: .center)
+                        .frame(maxWidth: .infinity)
                         
                         VStack(spacing: 6) {
                             Text(endingValue)
@@ -142,7 +142,7 @@ struct TherapySettingsExampleView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.primary)
                         }
-                        .containerRelativeFrame(.horizontal, count: 2, spacing: 80, alignment: .center)
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 

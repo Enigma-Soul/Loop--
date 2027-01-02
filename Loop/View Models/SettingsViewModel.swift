@@ -6,6 +6,7 @@
 //  Copyright © 2020 LoopKit Authors. All rights reserved.
 //
 
+import Perception
 import Combine
 import LoopCore
 import LoopKit
@@ -56,7 +57,7 @@ public protocol SettingsViewModelDelegate: AnyObject {
     var automationHistory: [AutomationHistoryEntry] { get }
 }
 
-@Observable
+@Perceptible
 class SettingsViewModel {
     
     let alertPermissionsChecker: AlertPermissionsChecker
@@ -116,15 +117,15 @@ class SettingsViewModel {
 
     var preMealGuardrail: Guardrail<LoopQuantity>?
 
-    @ObservationIgnored weak var favoriteFoodInsightsDelegate: FavoriteFoodInsightsViewModelDelegate?
+    @PerceptionIgnored weak var favoriteFoodInsightsDelegate: FavoriteFoodInsightsViewModelDelegate?
 
-    @ObservationIgnored var insulinDeliveryHistory: ((Int) async throws -> InsulinDeliveryHistory)?
+    @PerceptionIgnored var insulinDeliveryHistory: ((Int) async throws -> InsulinDeliveryHistory)?
 
-    @ObservationIgnored var setupHistory: (() async throws -> SetupHistory)?
+    @PerceptionIgnored var setupHistory: (() async throws -> SetupHistory)?
 
-    @ObservationIgnored var outcomesPackageBuilder: OutcomesPackageBuilder?
+    @PerceptionIgnored var outcomesPackageBuilder: OutcomesPackageBuilder?
 
-    @ObservationIgnored var exerciseDataSharing: ExerciseDataSharing?
+    @PerceptionIgnored var exerciseDataSharing: ExerciseDataSharing?
 
     @MainActor
     var showDeleteTestData: Bool {
@@ -141,7 +142,7 @@ class SettingsViewModel {
         }
     }
     
-    @ObservationIgnored lazy private var cancellables = Set<AnyCancellable>()
+    @PerceptionIgnored lazy private var cancellables = Set<AnyCancellable>()
 
     @MainActor
     public init(alertPermissionsChecker: AlertPermissionsChecker,

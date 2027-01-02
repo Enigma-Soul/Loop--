@@ -265,6 +265,7 @@ let lastAutoBolus = DatedQuantity(date: Date().addingTimeInterval(-57600), quant
 
 let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Running", settings: .init(targetRange: LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 80)...LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 120), insulinNeedsScaleFactor: 0.5), duration: .indefinite))
 
+@available(iOS 17.0, *)
 #Preview("Automated Delivery (scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .scheduled, preset: nil),
@@ -276,6 +277,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Automated Delivery (less than scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .decreased, preset: nil),
@@ -287,6 +289,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Automated Delivery (more than scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .increased, preset: nil),
@@ -298,6 +301,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Preset (scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .scheduled, preset: preset),
@@ -309,6 +313,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Preset (less than scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .decreased, preset: preset),
@@ -320,6 +325,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Preset (more than scheduled)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOn(basalStatus: .increased, preset: preset),
@@ -331,6 +337,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Automation OFF", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .automationOff,
@@ -342,6 +349,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Error (No Delivery)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .error(status: .noDelivery),
@@ -353,6 +361,7 @@ let preset = SelectablePreset.custom(TemporaryPreset(symbol: "🏃", name: "Runn
     .padding()
 }
 
+@available(iOS 17.0, *)
 #Preview("Error (Suspended)", traits: .sizeThatFitsLayout) {
     InsulinDeliveryOverview(
         state: .error(status: .suspended),
